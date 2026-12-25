@@ -353,9 +353,15 @@ async function connect() {
               `*Anti-Delete :* Active (24/7)\n\n` +
               `Send *${config.prefix}menu* to explore all commands.`
             const formattedBoot = styleOutgoing(bootBody, { botName: config.botName, title: 'BOT ACTIVE' })
-            const styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
+            let styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
+            if (!styledBoot?.contextInfo?.forwardedNewsletterMessageInfo) {
+              await new Promise(r => setTimeout(r, 2000))
+              styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
+            }
             await botSender.send(sock, myJid, styledBoot)
-            pushLog('Bot Active message sent to your WhatsApp Inbox.')
+            pushLog(styledBoot?.contextInfo?.forwardedNewsletterMessageInfo
+              ? 'Bot Active message sent to your WhatsApp Inbox (with View channel).'
+              : 'Bot Active message sent to your WhatsApp Inbox (channel lookup failed).')
           }
 
           if (!(await shouldSendSessionId(sessionPath))) return
