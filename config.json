@@ -9,6 +9,7 @@
   "debugMessages": false,
   "channel": {
     "name": "",
-    "url": "https://whatsapp.com/channel/0029Vb9m3PjLNSa6fQz6Rw0Y"
+    "url": "https://whatsapp.com/channel/0029Vb9m3PjLNSa6fQz6Rw0Y",
+    "jid": "12036341667296412@newsletter"
   }
 }
