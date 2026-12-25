@@ -8,3 +8,5 @@ services:
     envVars:
       - key: SESSION_ID
         sync: false
+      - key: YOUTUBE_DL_SKIP_PYTHON_CHECK
+        value: "1"
