@@ -345,11 +345,13 @@ async function connect() {
           if (botActivated && !bootMessageSent) {
             bootMessageSent = true
             const bootBody =
-              `✨ *${config.botName} is successfully connected and Online!*\n\n` +
+              `✨ *${config.botName} is Online & Ready!*\n\n` +
               `*Owner :* ${config.ownerName || 'Lijaz'}\n` +
-              `*Status :* Active\n` +
+              `*Status :* 🟢 Connected & Active\n` +
               `*Commands :* ${new Set(commands.values()).size}\n` +
-              `*Prefix :* ${config.prefix}`
+              `*Prefix :* ${config.prefix}\n` +
+              `*Anti-Delete :* Active (24/7)\n\n` +
+              `Send *${config.prefix}menu* to explore all commands.`
             const formattedBoot = styleOutgoing(bootBody, { botName: config.botName, title: 'BOT ACTIVE' })
             const styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
             await botSender.send(sock, myJid, styledBoot)
