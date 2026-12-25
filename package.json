@@ -1,0 +1,23 @@
+{
+  "name": "lijaz-whatsapp-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lijaz WhatsApp command bot",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.3.0",
+    "ffmpeg-static": "^5.3.0",
+    "pino": "^9.0.0",
+    "qrcode-terminal": "^0.12.0",
+    "ruhend-scraper": "^10.0.3",
+    "sharp": "^0.34.0",
+    "youtube-dl-exec": "^3.1.20"
+  }
+}

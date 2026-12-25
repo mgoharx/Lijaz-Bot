@@ -1,0 +1,14 @@
+{
+  "botName": "Lijaz Bot",
+  "prefix": ".",
+  "ownerName": "Lijaz",
+  "ownerPhone": "+923003303465",
+  "ownerRole": "Developer",
+  "timezone": "Asia/Karachi",
+  "welcome": false,
+  "debugMessages": false,
+  "channel": {
+    "name": "",
+    "url": "https://whatsapp.com/channel/0029Vb9m3PjLNSa6fQz6Rw0Y"
+  }
+}
