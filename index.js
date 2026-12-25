@@ -1,11 +1,11 @@
 import makeWASocket, { Browsers, DisconnectReason, useMultiFileAuthState, downloadMediaMessage, generateMessageIDV2 } from '@whiskeysockets/baileys'
 import pino from 'pino'
 import qr from 'qrcode-terminal'
-import { readFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { performance } from 'node:perf_hooks'
-import { createServer } from 'node:http'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { commands, getText } from './src/commands.js'
 import { createMessageRunner } from './src/message-runner.js'
 import { unwrapMessage, isRecentOwnAppend, createBotSender } from './src/message-routing.js'
@@ -14,6 +14,7 @@ import { styleOutgoing } from './src/chat-style.js'
 import { createChannelDecorator } from './src/channel-link.js'
 import { classifyDisconnect, createRateLimiter, humanTyping } from './src/safety.js'
 import { createAntiDelete } from './src/anti-delete.js'
+import { createWebPanelServer } from './src/web-panel.js'
 import {
   decodeSessionId,
   extractSessionIdFromText,
@@ -44,12 +45,29 @@ if (!sessionSaved) {
 let botActivated = await isBotActivated(sessionPath)
 console.log(sessionSaved ? 'Saved session found. Connecting first.' : 'No saved session found. Linking may be needed.')
 console.log('Session folder: ' + sessionPath)
-if (!botActivated) console.log('Bot is waiting for Session ID activation. Paste your Session ID in WhatsApp after login.')
+if (!botActivated) console.log('Bot is waiting for Session ID activation. Paste your Session ID in WhatsApp or the Web Panel.')
 const startedAt = Date.now()
 const logger = pino({ level: 'silent' })
 let reconnectTimer
+let activeSock = null
+let tempLinkSock = null
+let tempLinkDir = null
 let connected = false
 let retryDelay = 5000
+const hasWebPanel = Boolean(process.env.PORT || process.env.LOCAL_WEB === 'true')
+const logSubscribers = new Set()
+const recentLogs = []
+
+function pushLog(message) {
+  const line = `[${new Date().toLocaleTimeString('en-GB', { hour12: false })}] ${message}`
+  console.log(message)
+  recentLogs.push(line)
+  if (recentLogs.length > 40) recentLogs.shift()
+  for (const send of logSubscribers) {
+    try { send(line) } catch { /* ignore closed client */ }
+  }
+}
+
 const runner = createMessageRunner()
 const botSender = createBotSender(generateMessageIDV2)
 const decorateChannel = createChannelDecorator()
@@ -62,8 +80,9 @@ const antiDelete = createAntiDelete({
   isBotMessage: id => botSender.isBotMessage(id),
   sendToSelf: (sock, jid, content) => botSender.send(sock, jid, content)
 })
+
 function debug(message) {
-  if (config.debugMessages !== false) console.log('[Messages] ' + message)
+  if (config.debugMessages !== false) pushLog('[Messages] ' + message)
 }
 
 function scheduleReconnect(delay = retryDelay) {
@@ -75,25 +94,169 @@ function scheduleReconnect(delay = retryDelay) {
   retryDelay = Math.min(retryDelay * 2, 60000)
 }
 
+async function cleanupTempLink() {
+  if (tempLinkSock) {
+    try { tempLinkSock.end(undefined) } catch {}
+    tempLinkSock = null
+  }
+  if (tempLinkDir) {
+    const dir = tempLinkDir
+    tempLinkDir = null
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+async function startTempLink({ mode, number }) {
+  await cleanupTempLink()
+  const dir = join(tmpdir(), `lijaz-link-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+  await mkdir(dir, { recursive: true })
+  tempLinkDir = dir
+  const { state, saveCreds } = await useMultiFileAuthState(dir)
+  const sock = makeWASocket({
+    auth: state,
+    logger,
+    browser: mode === 'pair' ? ['Windows', 'Chrome', '124.0.0.0'] : Browsers.android('13'),
+    markOnlineOnConnect: false,
+    syncFullHistory: false
+  })
+  tempLinkSock = sock
+  sock.ev.on('creds.update', saveCreds)
+
+  return new Promise((resolve, reject) => {
+    let settled = false
+    let pairRequested = false
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true
+        cleanupTempLink().catch(() => {})
+        reject(new Error('Timed out waiting for WhatsApp response.'))
+      }
+    }, 45000)
+
+    const doneResolve = (val) => {
+      if (!settled) {
+        settled = true
+        clearTimeout(timer)
+        resolve(val)
+      }
+    }
+    const doneReject = (err) => {
+      if (!settled) {
+        settled = true
+        clearTimeout(timer)
+        cleanupTempLink().catch(() => {})
+        reject(err)
+      }
+    }
+
+    sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr: qrStr }) => {
+      if (qrStr) {
+        if (mode === 'qr') {
+          pushLog('QR code ready on Web Panel. Scan with WhatsApp > Linked devices.')
+          doneResolve(qrStr)
+        } else if (mode === 'pair' && !pairRequested) {
+          pairRequested = true
+          try {
+            const code = await sock.requestPairingCode(number)
+            pushLog('Pairing code generated for ' + number)
+            doneResolve(code)
+          } catch (err) {
+            pushLog('Pairing code error: ' + (err?.message || 'failed'))
+            doneReject(new Error('Pairing code unavailable. Try the QR Code tab instead.'))
+          }
+        }
+      }
+      if (connection === 'open') {
+        pushLog('Linked! Generating and sending Session ID to your WhatsApp inbox...')
+        setTimeout(async () => {
+          try {
+            const myNumber = sock.user?.id?.split('@')[0]?.split(':')[0]
+            if (!myNumber) throw new Error('Could not detect WhatsApp number.')
+            const myJid = myNumber + '@s.whatsapp.net'
+            const sessionId = await exportSessionIdFromFolder(dir)
+            const copyMsg = buildSessionIdMessage(sessionId, { botName: config.botName })
+            try {
+              await sock.sendMessage(myJid, copyMsg)
+            } catch {
+              await sock.sendMessage(myJid, styleOutgoing(
+                '*Status :* Linked Successfully\n*Usage :* Copy this Session ID and paste it in the Deploy tab.\n\n' + sessionId,
+                { botName: config.botName, title: 'Session ID' }
+              ))
+            }
+            pushLog('Session ID sent to WhatsApp inbox! Copy it & paste in the Deploy tab.')
+          } catch (err) {
+            pushLog('Failed to send Session ID: ' + (err?.message || 'Unknown error'))
+          } finally {
+            setTimeout(() => cleanupTempLink().catch(() => {}), 2500)
+          }
+        }, 2500)
+      }
+      if (connection === 'close') {
+        const status = lastDisconnect?.error?.output?.statusCode
+        if (!settled) {
+          doneReject(new Error('WhatsApp closed the link attempt (code ' + (status || 'unknown') + ').'))
+        }
+      }
+    })
+  })
+}
+
+async function deploySessionFromWeb(rawText) {
+  const sessionId = extractSessionIdFromText(String(rawText || '').trim())
+  if (!sessionId) {
+    return { success: false, error: 'Invalid Session ID. It must start with Lijaz!' }
+  }
+  let credsJson
+  try {
+    credsJson = decodeSessionId(sessionId)
+  } catch (err) {
+    return { success: false, error: err?.message || 'Could not decode Session ID.' }
+  }
+
+  await cleanupTempLink()
+  clearTimeout(reconnectTimer)
+  if (activeSock) {
+    try { activeSock.end(undefined) } catch {}
+    activeSock = null
+  }
+  connected = false
+
+  await rm(sessionPath, { recursive: true, force: true }).catch(() => {})
+  await mkdir(sessionPath, { recursive: true })
+  await writeFile(join(sessionPath, 'creds.json'), JSON.stringify(credsJson, null, 2), 'utf8')
+  await markBotActivated(sessionPath)
+  sessionSaved = true
+  botActivated = true
+  retryDelay = 5000
+  pushLog('Session ID deployed! Connecting ' + config.botName + '...')
+  connect().catch(error => {
+    reportError(error)
+    scheduleReconnect()
+  })
+  return { success: true, message: 'Session ID accepted! Bot is connecting now.' }
+}
+
 // Render uses PORT to discover the web service.
-if (process.env.PORT || process.env.LOCAL_WEB === 'true') {
+if (hasWebPanel) {
   const port = Number(process.env.PORT || 3000)
-  createServer((req, res) => {
-    if (req.method !== 'GET' || !['/', '/healthz'].includes(req.url?.split('?')[0])) {
-      res.writeHead(404).end('Not found')
-      return
+  createWebPanelServer({
+    port,
+    botName: config.botName,
+    getStatus: () => ({
+      connected,
+      activated: botActivated,
+      uptimeMin: Math.floor((Date.now() - startedAt) / 60000),
+      commands: new Set(commands.values()).size
+    }),
+    requestPairingCode: (number) => startTempLink({ mode: 'pair', number }),
+    requestQrCode: () => startTempLink({ mode: 'qr' }),
+    deploySessionId: deploySessionFromWeb,
+    subscribeLogs: (send) => {
+      for (const line of recentLogs) send(line)
+      logSubscribers.add(send)
+      return () => logSubscribers.delete(send)
     }
-    if (req.url?.split('?')[0] === '/healthz') {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ status: connected ? 'connected' : 'waiting' }))
-      return
-    }
-    const name = String(config.botName).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-    res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="15"><title>${name}</title>
-      <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1423;color:#f1f6ff;font:16px system-ui,sans-serif}main{width:min(440px,82vw);padding:32px;background:#142338;border:1px solid #30445b;border-radius:24px}.label{color:#70e5ca;font-size:12px;letter-spacing:2px;font-weight:700}h1{font-size:36px;margin:12px 0 24px}.row{padding:16px 0;border-top:1px solid #30445b;display:flex;justify-content:space-between;gap:12px}small{color:#a9bdd1}</style></head>
-      <body><main><div class="label">BOT STATUS</div><h1>${name}</h1><div class="row"><span>WhatsApp</span><strong style="color:#70e5ca">${connected ? 'Connected' : 'Waiting'}</strong></div><div class="row"><span>Uptime</span><strong>${Math.floor((Date.now() - startedAt) / 60000)} min</strong></div><div class="row"><span>Commands</span><strong>${new Set(commands.values()).size}</strong></div><small>Updates every 15 seconds</small></main></body></html>`)
-  }).listen(port, '0.0.0.0', () => console.log('Health server listening on port ' + port))
+  })
 }
 
 async function connect() {
@@ -106,34 +269,40 @@ async function connect() {
     syncFullHistory: false,
     getMessage: async (key) => antiDelete.getMessage(key?.remoteJid, key?.id)?.message
   })
+  activeSock = sock
   let pairingRequested = false
   sock.ev.on('creds.update', saveCreds)
   sock.ev.on('connection.update', ({ connection, lastDisconnect, qr: code }) => {
+    if (sock !== activeSock) return
     if (code) {
+      if (hasWebPanel) {
+        pushLog('No active session yet. Open the Web Panel to link via Phone Code, QR Code, or Deploy Session ID.')
+        return
+      }
       const number = (process.env.PAIRING_NUMBER || '').replace(/\D/g, '')
       if (number && !/^\d{7,15}$/.test(number)) {
-        console.log('Invalid pairing number. Use country code and digits. Showing QR instead.')
+        pushLog('Invalid pairing number. Use country code and digits. Showing QR instead.')
         qr.generate(code, { small: true })
       } else if (number && !state.creds.registered) {
         if (!pairingRequested) {
           pairingRequested = true
           sock.requestPairingCode(number).then(pairingCode => {
-            console.log('WhatsApp > Linked devices > Link with phone number. Pairing code: ' + pairingCode)
+            pushLog('WhatsApp > Linked devices > Link with phone number. Pairing code: ' + pairingCode)
           }).catch(error => {
             reportError(error)
-            console.log('Pairing code unavailable. Scan the QR instead.')
+            pushLog('Pairing code unavailable. Scan the QR instead.')
             qr.generate(code, { small: true })
           })
         }
       } else {
-        console.log('WhatsApp > Linked devices > Link a device, then scan the QR code.')
+        pushLog('WhatsApp > Linked devices > Link a device, then scan the QR code.')
         qr.generate(code, { small: true })
       }
     }
     if (connection === 'open') {
       connected = true
       retryDelay = 5000
-      console.log(config.botName + ' connected.')
+      pushLog(config.botName + ' connected.')
       setTimeout(async () => {
         try {
           if (!(await shouldSendSessionId(sessionPath))) return
@@ -151,7 +320,7 @@ async function connect() {
             ))
           }
           await markSessionIdSent(sessionPath)
-          console.log('Session ID sent to your WhatsApp Inbox ("You" chat) with Copy button.')
+          pushLog('Session ID sent to your WhatsApp Inbox ("You" chat) with Copy button.')
         } catch (err) {
           reportError(err)
         }
@@ -163,24 +332,25 @@ async function connect() {
       const info = classifyDisconnect(status)
       if (!info.shouldReconnect) {
         clearTimeout(reconnectTimer)
-        console.log(info.message + ' Check the linked device in WhatsApp.')
+        pushLog(info.message + ' Check the linked device in WhatsApp.')
         if (status === DisconnectReason.loggedOut || status === DisconnectReason.badSession) {
           botActivated = false
-          console.log('Expired session cleared. Reconnecting for a fresh QR / pairing code...')
+          pushLog('Expired session cleared. Reconnecting for a fresh link...')
           rm(sessionPath, { recursive: true, force: true }).then(() => {
-            scheduleReconnect(1500)
+            if (!hasWebPanel) scheduleReconnect(1500)
           }).catch(() => {
-            console.log('Could not remove session folder automatically. Please delete: ' + sessionPath)
+            pushLog('Could not remove session folder automatically. Please delete: ' + sessionPath)
           })
         }
       } else {
         const waitMs = info.category === 'rate-limited' ? Math.max(retryDelay, info.backoffMs) : retryDelay
-        console.log(info.message + ' Retrying in ' + Math.round(waitMs / 1000) + ' seconds.')
+        pushLog(info.message + ' Retrying in ' + Math.round(waitMs / 1000) + ' seconds.')
         scheduleReconnect(waitMs)
       }
     }
   })
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    if (sock !== activeSock) return
     if (type !== 'notify' && type !== 'append') return
     for (const message of messages) {
       const receivedAt = performance.now()
@@ -197,7 +367,7 @@ async function connect() {
             decodeSessionId(pastedId)
             await markBotActivated(sessionPath)
             botActivated = true
-            console.log('Bot activated via Session ID.')
+            pushLog('Bot activated via Session ID.')
             await botSender.send(sock, jid, styleOutgoing(
               '*Status :* Activated\n*Info :* All commands and Anti-Delete are now active.',
               { botName: config.botName, title: 'Bot Active' }
@@ -255,11 +425,12 @@ async function connect() {
     }
   })
   sock.ev.on('messages.update', async (updates) => {
+    if (sock !== activeSock) return
     await antiDelete.handleUpdates(sock, updates).catch(reportError)
   })
   if (config.welcome) {
     sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
-      if (action !== 'add') return
+      if (sock !== activeSock || action !== 'add') return
       for (const participant of participants) {
         const jid = typeof participant === 'string' ? participant : participant.id
         if (!jid) continue
@@ -273,10 +444,14 @@ async function connect() {
 }
 
 function reportError(error) {
-  console.error('Bot error:', error?.message || 'Unknown error')
+  pushLog('Bot error: ' + (error?.message || 'Unknown error'))
 }
 
-connect().catch(error => {
-  reportError(error)
-  scheduleReconnect()
-})
+if (hasWebPanel && !sessionSaved) {
+  pushLog('Web panel ready. Open your URL to link with Phone Code, QR Code, or deploy a Session ID.')
+} else {
+  connect().catch(error => {
+    reportError(error)
+    scheduleReconnect()
+  })
+}
