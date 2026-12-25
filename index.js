@@ -112,22 +112,18 @@ async function startTempLink({ mode, number }) {
   await mkdir(dir, { recursive: true })
   tempLinkDir = dir
   const { state, saveCreds } = await useMultiFileAuthState(dir)
-  const sock = makeWASocket({
-    auth: state,
-    logger,
-    browser: mode === 'pair' ? ['Windows', 'Chrome', '124.0.0.0'] : Browsers.android('13'),
-    markOnlineOnConnect: false,
-    syncFullHistory: false
-  })
-  tempLinkSock = sock
-  sock.ev.on('creds.update', saveCreds)
 
   return new Promise((resolve, reject) => {
     let settled = false
+    let finished = false
     let pairRequested = false
+    let reconnects = 0
+    const browser = mode === 'pair' ? ['Windows', 'Chrome', '124.0.0.0'] : Browsers.android('13')
+
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true
+        finished = true
         cleanupTempLink().catch(() => {})
         reject(new Error('Timed out waiting for WhatsApp response.'))
       }
@@ -143,61 +139,95 @@ async function startTempLink({ mode, number }) {
     const doneReject = (err) => {
       if (!settled) {
         settled = true
+        finished = true
         clearTimeout(timer)
         cleanupTempLink().catch(() => {})
         reject(err)
       }
     }
 
-    sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr: qrStr }) => {
-      if (qrStr) {
-        if (mode === 'qr') {
-          pushLog('QR code ready on Web Panel. Scan with WhatsApp > Linked devices.')
-          doneResolve(qrStr)
-        } else if (mode === 'pair' && !pairRequested) {
-          pairRequested = true
-          try {
-            const code = await sock.requestPairingCode(number)
-            pushLog('Pairing code generated for ' + number)
-            doneResolve(code)
-          } catch (err) {
-            pushLog('Pairing code error: ' + (err?.message || 'failed'))
-            doneReject(new Error('Pairing code unavailable. Try the QR Code tab instead.'))
-          }
-        }
-      }
-      if (connection === 'open') {
-        pushLog('Linked! Generating and sending Session ID to your WhatsApp inbox...')
-        setTimeout(async () => {
-          try {
-            const myNumber = sock.user?.id?.split('@')[0]?.split(':')[0]
-            if (!myNumber) throw new Error('Could not detect WhatsApp number.')
-            const myJid = myNumber + '@s.whatsapp.net'
-            const sessionId = await exportSessionIdFromFolder(dir)
-            const copyMsg = buildSessionIdMessage(sessionId, { botName: config.botName })
+    const openLinkSocket = () => {
+      if (finished || tempLinkDir !== dir) return
+      const sock = makeWASocket({
+        auth: state,
+        logger,
+        browser,
+        markOnlineOnConnect: false,
+        syncFullHistory: false
+      })
+      tempLinkSock = sock
+      sock.ev.on('creds.update', saveCreds)
+
+      sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr: qrStr }) => {
+        if (finished || tempLinkDir !== dir || tempLinkSock !== sock) return
+        if (qrStr && !settled) {
+          if (mode === 'qr') {
+            pushLog('QR code ready on Web Panel. Scan with WhatsApp > Linked devices.')
+            doneResolve(qrStr)
+          } else if (mode === 'pair' && !pairRequested) {
+            pairRequested = true
             try {
-              await sock.sendMessage(myJid, copyMsg)
-            } catch {
-              await sock.sendMessage(myJid, styleOutgoing(
-                '*Status :* Linked Successfully\n*Usage :* Copy this Session ID and paste it in the Deploy tab.\n\n' + sessionId,
-                { botName: config.botName, title: 'Session ID' }
-              ))
+              const code = await sock.requestPairingCode(number)
+              pushLog('Pairing code generated for ' + number)
+              doneResolve(code)
+            } catch (err) {
+              pushLog('Pairing code error: ' + (err?.message || 'failed'))
+              doneReject(new Error('Pairing code unavailable. Try the QR Code tab instead.'))
             }
-            pushLog('Session ID sent to WhatsApp inbox! Copy it & paste in the Deploy tab.')
-          } catch (err) {
-            pushLog('Failed to send Session ID: ' + (err?.message || 'Unknown error'))
-          } finally {
-            setTimeout(() => cleanupTempLink().catch(() => {}), 2500)
           }
-        }, 2500)
-      }
-      if (connection === 'close') {
-        const status = lastDisconnect?.error?.output?.statusCode
-        if (!settled) {
-          doneReject(new Error('WhatsApp closed the link attempt (code ' + (status || 'unknown') + ').'))
         }
-      }
-    })
+        if (connection === 'open') {
+          finished = true
+          pushLog('Linked! Generating and sending Session ID to your WhatsApp inbox...')
+          setTimeout(async () => {
+            try {
+              const myNumber = sock.user?.id?.split('@')[0]?.split(':')[0]
+              if (!myNumber) throw new Error('Could not detect WhatsApp number.')
+              const myJid = myNumber + '@s.whatsapp.net'
+              const sessionId = await exportSessionIdFromFolder(dir)
+              const copyMsg = buildSessionIdMessage(sessionId, { botName: config.botName })
+              try {
+                await sock.sendMessage(myJid, copyMsg)
+              } catch {
+                await sock.sendMessage(myJid, styleOutgoing(
+                  '*Status :* Linked Successfully\n*Usage :* Copy this Session ID and paste it in the Deploy tab.\n\n' + sessionId,
+                  { botName: config.botName, title: 'Session ID' }
+                ))
+              }
+              pushLog('Session ID sent to WhatsApp inbox! Copy it & paste in the Deploy tab.')
+            } catch (err) {
+              pushLog('Failed to send Session ID: ' + (err?.message || 'Unknown error'))
+            } finally {
+              setTimeout(() => cleanupTempLink().catch(() => {}), 3000)
+            }
+          }, 2000)
+        }
+        if (connection === 'close') {
+          const status = lastDisconnect?.error?.output?.statusCode
+          if (!settled) {
+            doneReject(new Error('WhatsApp closed the link attempt (code ' + (status || 'unknown') + ').'))
+            return
+          }
+          if (status === DisconnectReason.restartRequired || status === 515) {
+            pushLog('Completing login handshake...')
+            setTimeout(openLinkSocket, 500)
+            return
+          }
+          const info = classifyDisconnect(status)
+          if (info.shouldReconnect && reconnects < 5) {
+            reconnects += 1
+            pushLog('Reconnecting link session (' + reconnects + '/5)...')
+            setTimeout(openLinkSocket, 1500)
+            return
+          }
+          pushLog('Link session closed (code ' + (status || 'unknown') + ').')
+          finished = true
+          cleanupTempLink().catch(() => {})
+        }
+      })
+    }
+
+    openLinkSocket()
   })
 }
 
