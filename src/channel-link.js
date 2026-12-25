@@ -11,7 +11,7 @@ export function createChannelDecorator({ now = Date.now } = {}) {
   let cached
   let retryAfter = 0
   return async function decorate(value, { sock, config, command }) {
-    if (!['ping', 'menu', 'uptime', 'about', 'allcmds'].includes(command) || !value || typeof value !== 'object') return value
+    if (!['ping', 'menu', 'uptime', 'about', 'allcmds', 'boot'].includes(command) || !value || typeof value !== 'object') return value
     const channel = config.channel || {}
     const link = parseChannelUrl(channel.url)
     if (!link) return value

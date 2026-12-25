@@ -423,11 +423,9 @@ const list = [
       })
       if (targetJid !== jid) {
         const user = targetJid.split('@')[0]
-        const done = await reply(`*Status :* Delivered Successfully\n*Type :* ${isOneTime ? 'View-Once Voice Note' : 'Voice Note'}\n*To :* +${user}`)
-        await reactAfterReply(react, '🎙️', done)
-      } else {
-        await reactAfterReply(react, '🎙️', sent)
+        await reply(`*Status :* Delivered Successfully\n*Type :* ${isOneTime ? 'View-Once Voice Note' : 'Voice Note'}\n*To :* +${user}`)
       }
+      await react('✅')
     } catch (err) {
       await react('❌')
       await reply('*Error :* ' + (err?.message || 'Failed to convert voice note.'))
