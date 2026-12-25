@@ -649,7 +649,7 @@ const list = [
           throw new Error('Could not find channel JID from that link.')
         }
         const name = meta.name || 'WhatsApp Channel'
-        await reply(`*Type :* Channel\n*Name :* ${name}\n*JID :* ${meta.id}\n*Config :* "jid": "${meta.id}"`)
+        await reply(`*Type :* Channel\n*Name :* ${name}\n*JID :* ${meta.id}`)
         await react('✅')
       } catch (err) {
         await react('❌')
@@ -660,13 +660,13 @@ const list = [
 
     if (fwdInfo?.newsletterJid) {
       const name = fwdInfo.newsletterName || 'WhatsApp Channel'
-      await reply(`*Type :* Channel\n*Name :* ${name}\n*JID :* ${fwdInfo.newsletterJid}\n*Config :* "jid": "${fwdInfo.newsletterJid}"`)
+      await reply(`*Type :* Channel\n*Name :* ${name}\n*JID :* ${fwdInfo.newsletterJid}`)
       await react('✅')
       return
     }
 
     if (jid?.endsWith('@newsletter')) {
-      await reply(`*Type :* Channel\n*JID :* ${jid}\n*Config :* "jid": "${jid}"`)
+      await reply(`*Type :* Channel\n*JID :* ${jid}`)
       await react('✅')
       return
     }
