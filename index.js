@@ -53,6 +53,7 @@ let activeSock = null
 let tempLinkSock = null
 let tempLinkDir = null
 let connected = false
+let bootMessageSent = false
 let retryDelay = 5000
 const hasWebPanel = Boolean(process.env.PORT || process.env.LOCAL_WEB === 'true')
 const logSubscribers = new Set()
@@ -253,10 +254,12 @@ async function deploySessionFromWeb(rawText) {
 
   await rm(sessionPath, { recursive: true, force: true }).catch(() => {})
   await mkdir(sessionPath, { recursive: true })
-  await writeFile(join(sessionPath, 'creds.json'), JSON.stringify(credsJson, null, 2), 'utf8')
+  await writeFile(join(sessionPath, 'creds.json'), credsJson, 'utf8')
+  await markSessionIdSent(sessionPath)
   await markBotActivated(sessionPath)
   sessionSaved = true
   botActivated = true
+  bootMessageSent = false
   retryDelay = 5000
   pushLog('Session ID deployed! Connecting ' + config.botName + '...')
   connect().catch(error => {
@@ -335,10 +338,25 @@ async function connect() {
       pushLog(config.botName + ' connected.')
       setTimeout(async () => {
         try {
-          if (!(await shouldSendSessionId(sessionPath))) return
           const myNumber = sock.user?.id?.split('@')[0]?.split(':')[0]
           if (!myNumber) return
           const myJid = myNumber + '@s.whatsapp.net'
+
+          if (botActivated && !bootMessageSent) {
+            bootMessageSent = true
+            const bootBody =
+              `✨ *${config.botName} is successfully connected and Online!*\n\n` +
+              `*Owner :* ${config.ownerName || 'Lijaz'}\n` +
+              `*Status :* Active\n` +
+              `*Commands :* ${new Set(commands.values()).size}\n` +
+              `*Prefix :* ${config.prefix}`
+            const formattedBoot = styleOutgoing(bootBody, { botName: config.botName, title: 'BOT ACTIVE' })
+            const styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
+            await botSender.send(sock, myJid, styledBoot)
+            pushLog('Bot Active message sent to your WhatsApp Inbox.')
+          }
+
+          if (!(await shouldSendSessionId(sessionPath))) return
           const sessionId = await exportSessionIdFromFolder(sessionPath)
           const copyMsg = buildSessionIdMessage(sessionId, { botName: config.botName })
           try {
