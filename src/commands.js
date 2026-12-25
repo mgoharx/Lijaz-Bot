@@ -1,0 +1,637 @@
+import { performance } from 'node:perf_hooks'
+import { downloadContentFromMessage } from '@whiskeysockets/baileys'
+import { renderMenu } from './menu-card.js'
+import { formatMenu, formatCommandList } from './menu-text.js'
+import { formatChatReply } from './chat-style.js'
+import { ownerContact } from './contact-card.js'
+import { unwrapFullMessage } from './anti-delete.js'
+import { uploadedMedia, readUploadedMedia } from './media-files.js'
+import { facebookUrl, downloadFacebook } from './facebook-links.js'
+import { sleepJitter } from './safety.js'
+import {
+  tiktokUrl, downloadTikTok,
+  instagramUrl, downloadInstagram,
+  pinterestUrl, downloadPinterest,
+  downloadYouTube
+} from './media-downloaders.js'
+import {
+  MAX_CONVERTER_INPUT_BYTES,
+  extractContextInfo,
+  getQuotedTarget,
+  getMediaTarget,
+  hasViewOnceWrapper,
+  getOwnJid,
+  normalizeTargetJid,
+  generateQrPng,
+  imageToStickerWebp,
+  videoToStickerWebp,
+  stickerToMedia,
+  convertToVoiceNote,
+  convertToMp3,
+  formatGroupInfo,
+  createModeStore
+} from './general-tools.js'
+
+const modeStore = createModeStore()
+
+export function getText(content) {
+  return content?.conversation || content?.extendedTextMessage?.text ||
+    content?.imageMessage?.caption || content?.videoMessage?.caption || content?.documentMessage?.caption || ''
+}
+
+const duration = (ms) => {
+  const seconds = Math.floor(ms / 1000)
+  return Math.floor(seconds / 3600) + 'h ' + Math.floor(seconds / 60) % 60 + 'm ' + seconds % 60 + 's'
+}
+
+const noopReact = async () => {}
+
+let menuImage
+
+async function returnUploadedMedia({ reply, message, content, jid, downloadMediaMessage, logger }, platform, allowed) {
+  const media = uploadedMedia(message, content, jid, allowed)
+  if (!media) return false
+  const buffer = await readUploadedMedia(media, downloadMediaMessage, logger)
+  await reply({ document: buffer, mimetype: media.mimetype, fileName: platform + '.' + media.extension })
+  return true
+}
+
+const reactAfterReply = async (react, emoji, sent, delayMs = 600) => {
+  if (!sent?.key) return
+  await new Promise(resolve => setTimeout(resolve, delayMs))
+  await react(emoji, sent.key)
+}
+
+const list = [
+  { name: 'menu', aliases: ['help', 'commands'], category: 'Bot System', description: 'Show all commands', run: async ({ reply, react = noopReact, config, commands, message, args = [] }) => {
+    const caption = formatMenu(config, commands, { name: message?.pushName, category: args[0] })
+    let sent
+    if (caption.length > 1024 || (args[0] && caption.startsWith('Available categories:'))) {
+      sent = await reply(caption)
+    } else {
+      try {
+        menuImage ||= renderMenu(config, commands).catch(error => { menuImage = undefined; throw error })
+        sent = await reply({ image: await menuImage, caption })
+      } catch {
+        sent = await reply(caption)
+      }
+    }
+    await reactAfterReply(react, '📄', sent)
+  } },
+  { name: 'ping', aliases: ['p'], category: 'Bot System', description: 'Check bot response', run: async ({ reply, react = noopReact, receivedAt }) => {
+    const ms = Math.max(0, performance.now() - (receivedAt ?? performance.now()))
+    const sent = await reply('🏓 Pong!\nResponse: ' + ms.toFixed(2) + ' ms')
+    await reactAfterReply(react, '⚡', sent)
+  } },
+  { name: 'uptime', aliases: ['up'], category: 'Bot System', description: 'Show running time', run: async ({ reply, react = noopReact, startedAt }) => {
+    const sent = await reply('Uptime: ' + duration(Date.now() - startedAt))
+    await reactAfterReply(react, '⏱️', sent)
+  } },
+  { name: 'allcmds', aliases: ['list', 'commandlist', 'cmds'], category: 'Bot System', description: 'List commands, aliases and descriptions', run: async ({ reply, react = noopReact, config, commands }) => {
+    const sent = await reply(formatCommandList(config, commands))
+    await reactAfterReply(react, '📋', sent)
+  } },
+
+  // ---------- Media Downloaders (Kosem-Bot style + local yt-dlp fallback) ----------
+  { name: 'facebook', aliases: ['fb', 'fbdl', 'facebookdl'], category: 'Media', description: 'Download Facebook HD videos and photos', run: async (ctx) => {
+    const { reply, react = noopReact, args = [], config } = ctx
+    const raw = args.join(' ').trim()
+    if (raw) {
+      const url = facebookUrl(raw)
+      if (!url) return reply('Please provide a valid Facebook video link.')
+      await react('⬇️')
+      try {
+        const { items, source } = await downloadFacebook(url)
+        let sentCount = 0
+        let failCount = 0
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]
+          const sendPct = Math.round(80 + ((i + 1) / items.length) * 20)
+          const label = items.length > 1 ? ` (${i + 1}/${items.length})` : ''
+          const caption = '*BY ' + config.botName.toUpperCase() + '*' + label
+          try {
+            console.log(`[FB] ${sendPct}% Sending item ${i + 1}/${items.length} (${item.isVideo ? 'VIDEO' : 'PHOTO'}) via WhatsApp...`)
+            if (item.isVideo) {
+              await reply({ video: item.buffer, mimetype: 'video/mp4', caption })
+            } else {
+              await reply({ image: item.buffer, mimetype: item.mimetype || 'image/jpeg', caption })
+            }
+            sentCount++
+            console.log(`[FB] ${sendPct}% ✅ Sent item ${i + 1}/${items.length}`)
+          } catch (sendErr) {
+            failCount++
+            console.error(`[FB] ❌ Failed to send item ${i + 1}/${items.length}:`, sendErr?.message || sendErr)
+          }
+          if (i < items.length - 1) await sleepJitter(1500, 600)
+        }
+        console.log(`[FB] 100% DONE (${source}): ${sentCount}/${items.length} sent, ${failCount} failed`)
+        if (sentCount > 0) {
+          await react('✅')
+          return
+        }
+        await react('❌')
+        return reply('❌ Failed to send Facebook media to WhatsApp.')
+      } catch (err) {
+        console.error('[FB] ❌ Command error:', err?.message || err)
+        await react('❌')
+        return reply('❌ Failed to download Facebook media.\n' + (err?.message || 'The link may be private, expired, or too large.'))
+      }
+    }
+    if (await returnUploadedMedia(ctx, 'facebook', ['image', 'video'])) return
+    return reply('Usage: ' + config.prefix + 'facebook <Facebook URL>\nOr reply to a photo/video.')
+  } },
+
+  { name: 'instagram', aliases: ['ig', 'insta', 'igdl', 'reels'], category: 'Media', description: 'Download Instagram reels, videos and photos', run: async (ctx) => {
+    const { reply, react = noopReact, args = [], config } = ctx
+    const raw = args.join(' ').trim()
+    if (raw) {
+      const url = instagramUrl(raw)
+      if (!url) return reply('Please provide a valid Instagram link (post, reel, or video).')
+      await react('⬇️')
+      try {
+        const { items, source } = await downloadInstagram(url)
+        let sentCount = 0
+        let failCount = 0
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]
+          const sendPct = Math.round(80 + ((i + 1) / items.length) * 20)
+          const label = items.length > 1 ? ` (${i + 1}/${items.length})` : ''
+          const caption = '*BY ' + config.botName.toUpperCase() + '*' + label
+          try {
+            console.log(`[IG] ${sendPct}% Sending item ${i + 1}/${items.length} (${item.isVideo ? 'VIDEO' : 'PHOTO'}) via WhatsApp...`)
+            if (item.isVideo) {
+              await reply({ video: item.buffer, mimetype: 'video/mp4', caption })
+            } else {
+              await reply({ image: item.buffer, mimetype: item.mimetype || 'image/jpeg', caption })
+            }
+            sentCount++
+            console.log(`[IG] ${sendPct}% ✅ Sent item ${i + 1}/${items.length}`)
+          } catch (sendErr) {
+            failCount++
+            console.error(`[IG] ❌ Failed to send item ${i + 1}/${items.length}:`, sendErr?.message || sendErr)
+          }
+          if (i < items.length - 1) await sleepJitter(1800, 700)
+        }
+        console.log(`[IG] 100% DONE (${source}): ${sentCount}/${items.length} sent, ${failCount} failed`)
+        if (sentCount > 0) {
+          await react('✅')
+          return
+        }
+        await react('❌')
+        return reply('❌ Failed to send Instagram media to WhatsApp.')
+      } catch (err) {
+        console.error('[IG] ❌ Command error:', err?.message || err)
+        await react('❌')
+        return reply('❌ Failed to download Instagram media.\n' + (err?.message || 'The post may be private or unavailable.'))
+      }
+    }
+    if (await returnUploadedMedia(ctx, 'instagram', ['image', 'video'])) return
+    return reply('Usage: ' + config.prefix + 'instagram <Instagram URL>\nOr reply to a photo/video.')
+  } },
+
+  { name: 'tiktok', aliases: ['tt', 'ttdl', 'tiktokdl'], category: 'Media', description: 'Download HD TikTok videos and photo slideshows without watermark', run: async (ctx) => {
+    const { reply, react = noopReact, args = [], config } = ctx
+    const raw = args.join(' ').trim()
+    if (raw) {
+      const url = tiktokUrl(raw)
+      if (!url) return reply('Please provide a valid TikTok link.')
+      await react('⬇️')
+      try {
+        const data = await downloadTikTok(url)
+        const items = Array.isArray(data.items) && data.items.length
+          ? data.items
+          : [{ url: data.url, buffer: data.buffer, isVideo: true, mimetype: data.mimetype || 'video/mp4' }]
+        let sentCount = 0
+        let failCount = 0
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]
+          const sendPct = Math.round(80 + ((i + 1) / items.length) * 20)
+          const label = items.length > 1 ? ` (${i + 1}/${items.length})` : ''
+          const titleLine = i === 0 && data.title ? '📝 *Title:* ' + data.title + '\n\n' : ''
+          const caption = titleLine + '*BY ' + config.botName.toUpperCase() + '*' + label
+          try {
+            console.log(`[TT] ${sendPct}% Sending item ${i + 1}/${items.length} (${item.isVideo ? 'VIDEO' : 'PHOTO'}) via WhatsApp...`)
+            if (item.isVideo) {
+              await reply({ video: item.buffer || { url: item.url }, mimetype: item.mimetype || 'video/mp4', caption })
+            } else {
+              await reply({ image: item.buffer || { url: item.url }, mimetype: item.mimetype || 'image/jpeg', caption })
+            }
+            sentCount++
+            console.log(`[TT] ${sendPct}% ✅ Sent item ${i + 1}/${items.length}`)
+          } catch (sendErr) {
+            failCount++
+            console.error(`[TT] ❌ Failed to send item ${i + 1}/${items.length}:`, sendErr?.message || sendErr)
+          }
+          if (i < items.length - 1) await sleepJitter(1500, 600)
+        }
+        console.log(`[TT] 100% DONE (${data.source || 'tiktok'}): ${sentCount}/${items.length} sent, ${failCount} failed`)
+        if (sentCount > 0) {
+          await react('✅')
+          return
+        }
+        await react('❌')
+        return reply('❌ Failed to send TikTok media to WhatsApp.')
+      } catch (err) {
+        console.error('[TT] ❌ Command error:', err?.message || err)
+        await react('❌')
+        return reply('❌ Failed to download TikTok media.\n' + (err?.message || 'The link may be private, deleted, or unavailable.'))
+      }
+    }
+    if (await returnUploadedMedia(ctx, 'tiktok', ['image', 'video'])) return
+    return reply('Usage: ' + config.prefix + 'tiktok <TikTok URL>\nOr reply to a photo/video.')
+  } },
+
+  { name: 'pinterest', aliases: ['pin', 'pindl', 'pinterestdl'], category: 'Media', description: 'Download images or videos from Pinterest', run: async (ctx) => {
+    const { reply, react = noopReact, args = [], config } = ctx
+    const raw = args.join(' ').trim()
+    if (raw) {
+      const url = pinterestUrl(raw)
+      if (!url) return reply('Please provide a valid Pinterest pin URL (pinterest.com/pin/... or pin.it/...).')
+      await react('⬇️')
+      try {
+        const pin = await downloadPinterest(url)
+        const lines = ['📌 *' + pin.title + '*']
+        if (pin.author) lines.push('👤 Author: ' + pin.author)
+        lines.push('', '*BY ' + config.botName.toUpperCase() + '*')
+        const caption = lines.join('\n')
+        await react('✅')
+        if (pin.isVideo) {
+          return reply({ video: pin.buffer || { url: pin.url }, mimetype: 'video/mp4', caption })
+        }
+        return reply({ image: pin.buffer || { url: pin.url }, caption })
+      } catch (err) {
+        await react('❌')
+        return reply('❌ Failed to download Pinterest media.\n' + (err?.message || 'The pin may be private or unavailable.'))
+      }
+    }
+    if (await returnUploadedMedia(ctx, 'pinterest', ['image', 'video'])) return
+    return reply('Usage: ' + config.prefix + 'pinterest <Pinterest URL>\nOr reply to a photo/video.')
+  } },
+
+  { name: 'youtube', aliases: ['yt', 'ytdl', 'ytmp4'], category: 'Media', description: 'Download YouTube videos (link or search query)', run: async (ctx) => {
+    const { reply, react = noopReact, args = [], config } = ctx
+    const raw = args.join(' ').trim()
+    if (raw) {
+      await react('⬇️')
+      try {
+        const data = await downloadYouTube(raw)
+        const caption = (data.title ? '🎬 *' + data.title + '*\n\n' : '') + '*BY ' + config.botName.toUpperCase() + '*'
+        console.log(`[YT] 95% Sending video via WhatsApp (${(data.buffer.length / 1024 / 1024).toFixed(2)} MB)...`)
+        await reply({ video: data.buffer, mimetype: 'video/mp4', caption })
+        console.log(`[YT] 100% DONE (${data.source}): 1/1 sent`)
+        await react('✅')
+        return
+      } catch (err) {
+        console.error('[YT] ❌ Command error:', err?.message || err)
+        await react('❌')
+        return reply('❌ Failed to download YouTube video.\n' + (err?.message || 'The video may be restricted or unavailable.'))
+      }
+    }
+    if (await returnUploadedMedia(ctx, 'youtube', ['video'])) return
+    return reply('Usage: ' + config.prefix + 'youtube <YouTube URL or search query>\nOr reply to a video.')
+  } },
+
+  { name: 'about', aliases: ['abt'], category: 'About', description: 'Owner and developer information', run: async ({ reply, react = noopReact, config }) => {
+    const contact = ownerContact(config)
+    if (contact) {
+      const contactMessage = await reply(contact)
+      if (contactMessage?.key) await react('👑', contactMessage.key)
+    }
+    const infoMessage = await reply([
+      'Bot: ' + config.botName,
+      'Owner: ' + config.ownerName,
+      'Role: ' + (config.ownerRole || 'Owner'),
+      'Prefix: ' + config.prefix,
+      'Description: A WhatsApp bot with system and media download commands.'
+    ].join('\n'))
+    if (infoMessage?.key) await react('ℹ️', infoMessage.key)
+  } },
+
+  // ---------- General Commands ----------
+  { name: 'getdp', aliases: ['dp', 'pp', 'getpp', 'getpic', 'avatar', 'profilepic', 'gp'], category: 'General', description: 'Get profile picture of a user or group (default inbox)', run: async ({ sock, jid, message, args = [], reply, react = noopReact, config }) => {
+    const option = args[0]?.toLowerCase()
+    if (option === 'inbox' || option === 'chat') {
+      const mode = modeStore.set('getdp', option)
+      const info = mode === 'inbox'
+        ? '*Mode :* Inbox\n*Status :* Updated Successfully\n*Info :* Profile pictures will go to your inbox and the command message will be deleted.'
+        : '*Mode :* Chat\n*Status :* Updated Successfully\n*Info :* Profile pictures will be sent in the current chat.'
+      const sent = await reply(info)
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    const isInbox = modeStore.get('getdp') === 'inbox'
+    if (isInbox && message?.key) {
+      await sock.sendMessage(jid, { delete: message.key }).catch(() => {})
+    }
+    const sendJid = isInbox ? (getOwnJid(sock) || jid) : jid
+    const deliver = (payload) => {
+      if (!isInbox) return reply(payload)
+      const styled = typeof payload === 'string'
+        ? { text: formatChatReply(payload, { botName: config.botName, title: 'getdp' }) }
+        : { ...payload, ...(typeof payload.caption === 'string' ? { caption: formatChatReply(payload.caption, { botName: config.botName, title: 'getdp' }) } : {}) }
+      return sock.sendMessage(sendJid, styled)
+    }
+    const ctx = extractContextInfo(message)
+    let target = ''
+    if (ctx?.quotedMessage && ctx.participant) {
+      target = ctx.participant
+    } else if (ctx?.mentionedJid?.length) {
+      target = ctx.mentionedJid[0]
+    } else if (args.length) {
+      target = normalizeTargetJid(args.join(''))
+    } else {
+      target = jid
+    }
+    if (!target) {
+      return deliver('*Error :* Could not identify the target.\n*Usage :* ' + config.prefix + 'getdp (reply/tag/number)')
+    }
+    try {
+      const url = await sock.profilePictureUrl(target, 'image')
+      if (!url) return deliver('*Status :* Profile picture not found or hidden.')
+      const res = await fetch(url)
+      if (!res.ok) throw new Error('Failed to fetch profile picture.')
+      const buffer = Buffer.from(await res.arrayBuffer())
+      const isGroup = target.endsWith('@g.us')
+      const user = target.split('@')[0].split(':')[0]
+      const isLid = target.endsWith('@lid')
+      const caption = isGroup
+        ? '*Target :* Group Icon'
+        : `*User :* ${isLid ? user : '@' + user}`
+      const sent = await deliver({ image: buffer, caption, mentions: !isGroup && !isLid ? [target] : undefined })
+      if (!isInbox) await reactAfterReply(react, '🖼️', sent)
+    } catch {
+      await deliver('*Status :* Profile picture not found.\n*Reason :* It may be hidden, deleted, or not set.')
+    }
+  } },
+
+  { name: 'groupinfo', aliases: ['ginfo', 'gdetails', 'groupdetails', 'groupstats', 'chatinfo'], category: 'General', description: 'Show group information', run: async ({ sock, jid, reply, react = noopReact }) => {
+    if (!jid?.endsWith('@g.us')) return reply('*Error :* This command only works in groups.')
+    try {
+      const metadata = await sock.groupMetadata(jid)
+      const { text, mentions } = formatGroupInfo(metadata)
+      const sent = await reply({ text, mentions })
+      await reactAfterReply(react, '👥', sent)
+    } catch (err) {
+      await reply('*Error :* ' + (err?.message || 'Could not fetch group info.'))
+    }
+  } },
+
+  { name: 'qr', aliases: ['qrcode', 'makeqr', 'qrgen', 'texttoqr'], category: 'General', description: 'Generate a QR code from text or link', run: async ({ message, jid, args = [], reply, react = noopReact, config }) => {
+    const quoted = getQuotedTarget(message, jid)
+    const text = args.join(' ').trim() || quoted?.content?.conversation || quoted?.content?.extendedTextMessage?.text || ''
+    if (!text) {
+      return reply('*Error :* Please provide text or a link.\n*Usage :* ' + config.prefix + 'qr https://example.com')
+    }
+    try {
+      const buffer = await generateQrPng(text)
+      const preview = text.length > 180 ? text.slice(0, 177) + '...' : text
+      const sent = await reply({ image: buffer, caption: '*Status :* Generated Successfully\n*Content :* ' + preview })
+      await reactAfterReply(react, '✅', sent)
+    } catch (err) {
+      await reply('*Error :* ' + (err?.message || 'Could not generate QR code.'))
+    }
+  } },
+
+  { name: 'sendvc', aliases: ['svc', 'sendvoice', 'sendvn', 'svn', 'vc'], category: 'General', description: 'Send audio or video as a WhatsApp voice note', run: async ({ sock, jid, message, args = [], reply, react = noopReact, downloadMediaMessage, logger, config }) => {
+    const isOneTime = args[0]?.toLowerCase() === 'onetime'
+    const numArg = isOneTime ? args[1] : args[0]
+    const targetJid = numArg ? normalizeTargetJid(numArg) : jid
+    if (numArg && !targetJid) {
+      return reply('*Error :* Invalid phone number.\n*Usage :* ' + config.prefix + 'sendvc [onetime] <number>')
+    }
+    const mediaTarget = getMediaTarget(message, jid)
+    const content = mediaTarget.content
+    const isAudio = Boolean(content.audioMessage)
+    const isVideo = Boolean(content.videoMessage || content.ptvMessage)
+    const isAudioDoc = Boolean(content.documentMessage?.mimetype?.startsWith('audio/'))
+    const isVideoDoc = Boolean(content.documentMessage?.mimetype?.startsWith('video/'))
+    if (!isAudio && !isVideo && !isAudioDoc && !isVideoDoc) {
+      return reply('*Error :* Reply to an audio, voice note, or video.\n*Usage :* ' + config.prefix + 'sendvc [onetime] [number]')
+    }
+    await react('⏳')
+    try {
+      const buffer = await downloadMediaMessage(mediaTarget, 'buffer', {}, { logger, reuploadRequest: sock?.updateMediaMessage })
+      if (!buffer?.length) throw new Error('Could not download media.')
+      if (buffer.length > MAX_CONVERTER_INPUT_BYTES) throw new Error('File exceeds 50 MB limit.')
+      const ext = isVideo || isVideoDoc ? '.mp4' : '.bin'
+      const ogg = await convertToVoiceNote(buffer, ext)
+      const sent = await sock.sendMessage(targetJid, {
+        audio: ogg,
+        mimetype: 'audio/ogg; codecs=opus',
+        ptt: true,
+        viewOnce: isOneTime
+      })
+      if (targetJid !== jid) {
+        const user = targetJid.split('@')[0]
+        const done = await reply(`*Status :* Delivered Successfully\n*Type :* ${isOneTime ? 'View-Once Voice Note' : 'Voice Note'}\n*To :* +${user}`)
+        await reactAfterReply(react, '🎙️', done)
+      } else {
+        await reactAfterReply(react, '🎙️', sent)
+      }
+    } catch (err) {
+      await react('❌')
+      await reply('*Error :* ' + (err?.message || 'Failed to convert voice note.'))
+    }
+  } },
+
+  { name: 'simage', aliases: ['toimg', 'stickertoimg', 'sticker2img', 's2i', 'toimage'], category: 'General', description: 'Convert a sticker to image (PNG) or video (MP4)', run: async ({ sock, jid, message, reply, react = noopReact, downloadMediaMessage, logger, config }) => {
+    const target = getQuotedTarget(message, jid)
+    const sticker = target?.content?.stickerMessage
+    if (!target || !sticker) {
+      return reply('*Error :* Please reply to a sticker.\n*Usage :* ' + config.prefix + 'simage')
+    }
+    await react('⏳')
+    try {
+      const buffer = await downloadMediaMessage(target, 'buffer', {}, { logger, reuploadRequest: sock?.updateMediaMessage })
+      if (!buffer?.length) throw new Error('Could not download sticker.')
+      const isAnimated = Boolean(sticker.isAnimated || sticker.mimetype?.includes('animated'))
+      const out = await stickerToMedia(buffer, isAnimated)
+      const sent = out.kind === 'video'
+        ? await reply({ video: out.buffer, mimetype: out.mimetype, gifPlayback: true })
+        : await reply({ image: out.buffer, mimetype: out.mimetype })
+      await reactAfterReply(react, '✅', sent)
+    } catch (err) {
+      await react('❌')
+      await reply('*Error :* ' + (err?.message || 'Could not convert sticker.'))
+    }
+  } },
+
+  { name: 'status', aliases: ['save', 'savestatus', 'downloadstatus', 'st'], category: 'General', description: 'Save a replied WhatsApp status (photo, video, audio or text)', run: async ({ sock, jid, message, reply, react = noopReact, downloadMediaMessage, logger, config }) => {
+    const target = getQuotedTarget(message, jid)
+    if (!target || !target.isStatus) {
+      return reply('*Error :* Open a WhatsApp status, tap Reply, and send ' + config.prefix + 'status')
+    }
+    const c = target.content
+    await react('⏳')
+    try {
+      if (c.conversation || c.extendedTextMessage?.text) {
+        const text = c.conversation || c.extendedTextMessage?.text
+        const sent = await reply('*Text :* ' + text)
+        await reactAfterReply(react, '✅', sent)
+        return
+      }
+      if (c.imageMessage || c.videoMessage || c.audioMessage) {
+        const buffer = await downloadMediaMessage(target, 'buffer', {}, { logger, reuploadRequest: sock?.updateMediaMessage })
+        if (!buffer?.length) throw new Error('Status media expired or unavailable.')
+        let sent
+        if (c.imageMessage) {
+          const cap = c.imageMessage.caption ? '*Caption :* ' + c.imageMessage.caption : '*Type :* Status Photo'
+          sent = await reply({ image: buffer, caption: cap })
+        } else if (c.videoMessage) {
+          const cap = c.videoMessage.caption ? '*Caption :* ' + c.videoMessage.caption : '*Type :* Status Video'
+          sent = await reply({ video: buffer, mimetype: 'video/mp4', caption: cap })
+        } else {
+          sent = await reply({ audio: buffer, mimetype: c.audioMessage.mimetype || 'audio/ogg; codecs=opus', ptt: Boolean(c.audioMessage.ptt) })
+        }
+        await reactAfterReply(react, '✅', sent)
+        return
+      }
+      await react('⚠️')
+      await reply('*Error :* Unsupported status format.')
+    } catch (err) {
+      await react('❌')
+      await reply('*Error :* ' + (err?.message || 'Status could not be saved. It may be expired.'))
+    }
+  } },
+
+  { name: 'sticker', aliases: ['s', 'stiker', 'stc', 'makesticker'], category: 'General', description: 'Convert an image, GIF or short video to a sticker', run: async ({ sock, jid, message, reply, react = noopReact, downloadMediaMessage, logger, config }) => {
+    const target = getMediaTarget(message, jid)
+    const c = target.content
+    const isImg = Boolean(c.imageMessage || c.documentMessage?.mimetype?.startsWith('image/'))
+    const isVid = Boolean(c.videoMessage || c.ptvMessage || c.documentMessage?.mimetype?.startsWith('video/') || c.documentMessage?.mimetype?.includes('gif'))
+    if (!isImg && !isVid) {
+      return reply('*Error :* Please send or reply to an image, GIF, or short video.\n*Usage :* ' + config.prefix + 'sticker')
+    }
+    await react('⏳')
+    try {
+      const buffer = await downloadMediaMessage(target, 'buffer', {}, { logger, reuploadRequest: sock?.updateMediaMessage })
+      if (!buffer?.length) throw new Error('Could not download media.')
+      if (buffer.length > MAX_CONVERTER_INPUT_BYTES) throw new Error('File exceeds 50 MB limit.')
+      const webp = isVid
+        ? await videoToStickerWebp(buffer, config.botName)
+        : await imageToStickerWebp(buffer, config.botName)
+      const sent = await reply({ sticker: webp })
+      await reactAfterReply(react, '✅', sent)
+    } catch (err) {
+      await react('❌')
+      await reply('*Error :* ' + (err?.message || 'Could not create sticker.'))
+    }
+  } },
+
+  { name: 'viewonce', aliases: ['vv', 'revealvo'], category: 'General', description: 'Reveal a replied view-once photo, video or audio (default inbox)', run: async ({ sock, jid, message, args = [], reply, react = noopReact, downloadMediaMessage, getCachedMessage, logger, config }) => {
+    const option = args[0]?.toLowerCase()
+    if (option === 'inbox' || option === 'chat') {
+      const mode = modeStore.set('viewonce', option)
+      const info = mode === 'inbox'
+        ? '*Mode :* Inbox\n*Status :* Updated Successfully\n*Info :* View-once media will now be sent to your inbox silently (no reactions).'
+        : '*Mode :* Chat\n*Status :* Updated Successfully\n*Info :* View-once media will now be sent in the current chat.'
+      const sent = await reply(info)
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    const isInbox = modeStore.get('viewonce') === 'inbox'
+    const myJid = getOwnJid(sock)
+    if (isInbox && !myJid) return reply('*Error :* Could not determine your inbox.')
+    const deliver = (payload) => {
+      if (!isInbox) return reply(payload)
+      const styled = typeof payload === 'string'
+        ? { text: formatChatReply(payload, { botName: config.botName, title: 'viewonce' }) }
+        : { ...payload, ...(typeof payload.caption === 'string' ? { caption: formatChatReply(payload.caption, { botName: config.botName, title: 'viewonce' }) } : {}) }
+      return sock.sendMessage(myJid, styled)
+    }
+    const target = getQuotedTarget(message, jid)
+    if (!target) {
+      return deliver('*Error :* Please reply to a view-once message.\n*Usage :* ' + config.prefix + 'viewonce')
+    }
+    if (!hasViewOnceWrapper(target.rawContent)) {
+      return deliver('*Error :* This is not a view-once message.')
+    }
+    const hasUsableMedia = (obj) => Boolean(obj && (obj.url || obj.directPath) && obj.mediaKey && obj.mediaKey.length > 0)
+    const pickMedia = (content) => {
+      if (content?.imageMessage) return { key: 'imageMessage', type: 'image', obj: content.imageMessage }
+      if (content?.videoMessage) return { key: 'videoMessage', type: 'video', obj: content.videoMessage }
+      if (content?.audioMessage) return { key: 'audioMessage', type: 'audio', obj: content.audioMessage }
+      return null
+    }
+    let picked = pickMedia(target.content)
+    let downloadKey = target.key
+    if (!hasUsableMedia(picked?.obj) && getCachedMessage && target.key?.id) {
+      const cached = getCachedMessage(target.key.remoteJid, target.key.id)
+      const cachedContent = cached?.message ? unwrapFullMessage(cached.message) : null
+      const cachedPicked = pickMedia(cachedContent)
+      if (cachedPicked && hasUsableMedia(cachedPicked.obj)) {
+        picked = cachedPicked
+        downloadKey = cached.key || downloadKey
+      }
+    }
+    if (!picked) {
+      return deliver('*Error :* Unsupported view-once media type.')
+    }
+    if (!hasUsableMedia(picked.obj)) {
+      return deliver('*Error :* Unable to load this view-once media.')
+    }
+    const { key: mediaKey, type: mediaType, obj: mediaObj } = picked
+    if (!isInbox) await react('⏳')
+    try {
+      let buffer
+      try {
+        const stream = await downloadContentFromMessage(mediaObj, mediaType)
+        const chunks = []
+        for await (const chunk of stream) chunks.push(chunk)
+        buffer = Buffer.concat(chunks)
+      } catch {
+        buffer = await downloadMediaMessage(
+          { key: downloadKey, message: { [mediaKey]: mediaObj } },
+          'buffer',
+          {},
+          { logger, reuploadRequest: sock?.updateMediaMessage }
+        )
+      }
+      if (!buffer?.length) throw new Error('Could not download view-once media.')
+      let sent
+      if (mediaKey === 'imageMessage') {
+        const cap = mediaObj.caption ? '*Type :* View-Once Photo\n*Caption :* ' + mediaObj.caption : '*Type :* View-Once Photo'
+        sent = await deliver({ image: buffer, caption: cap, mimetype: mediaObj.mimetype || 'image/jpeg' })
+      } else if (mediaKey === 'videoMessage') {
+        const cap = mediaObj.caption ? '*Type :* View-Once Video\n*Caption :* ' + mediaObj.caption : '*Type :* View-Once Video'
+        sent = await deliver({ video: buffer, mimetype: mediaObj.mimetype || 'video/mp4', caption: cap })
+      } else {
+        sent = await deliver({ audio: buffer, mimetype: mediaObj.mimetype || 'audio/ogg; codecs=opus', ptt: Boolean(mediaObj.ptt) })
+      }
+      if (!isInbox) await reactAfterReply(react, '✅', sent)
+    } catch (err) {
+      if (!isInbox) await react('❌')
+      await deliver('*Error :* ' + (err?.message || 'Could not reveal view-once media.')).catch(() => {})
+    }
+  } },
+
+  // ---------- Utility Commands ----------
+  { name: 'tomp3', aliases: ['mp4tomp3', 'mp42mp3', 'mp3', 'toaudio', 'convertmp3'], category: 'Utility', description: 'Convert MP4 / video to MP3 audio', run: async ({ sock, jid, message, reply, react = noopReact, downloadMediaMessage, logger, config }) => {
+    const target = getMediaTarget(message, jid)
+    const c = target.content
+    const isVideo = Boolean(c.videoMessage || c.ptvMessage || c.documentMessage?.mimetype?.startsWith('video/'))
+    if (!isVideo) {
+      return reply('*Error :* Please send or reply to an MP4 / video.\n*Usage :* ' + config.prefix + 'tomp3')
+    }
+    await react('⏳')
+    try {
+      const buffer = await downloadMediaMessage(target, 'buffer', {}, { logger, reuploadRequest: sock?.updateMediaMessage })
+      if (!buffer?.length) throw new Error('Could not download video.')
+      if (buffer.length > MAX_CONVERTER_INPUT_BYTES) throw new Error('File exceeds 50 MB limit.')
+      const mp3 = await convertToMp3(buffer, '.mp4')
+      const rawName = c.documentMessage?.fileName || 'converted'
+      const baseName = rawName.replace(/\.[^.]+$/, '') || 'converted'
+      await reply({ audio: mp3, mimetype: 'audio/mpeg', fileName: `${baseName}.mp3` })
+      await react('✅')
+    } catch (err) {
+      await react('❌')
+      await reply('*Error :* ' + (err?.message || 'Could not convert video to MP3.'))
+    }
+  } }
+]
+
+export const commands = new Map()
+for (const command of list) {
+  commands.set(command.name, command)
+  for (const alias of command.aliases || []) commands.set(alias, command)
+}
