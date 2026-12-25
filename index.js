@@ -351,7 +351,7 @@ async function connect() {
               `*Commands :* ${new Set(commands.values()).size}\n` +
               `*Prefix :* ${config.prefix}\n` +
               `*Anti-Delete :* Active (24/7)\n\n` +
-              `Send *${config.prefix}menu* to explore all commands.`
+              `Type *${config.prefix}menu* for commands.`
             const formattedBoot = styleOutgoing(bootBody, { botName: config.botName, title: 'BOT ACTIVE' })
             let styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
             if (!styledBoot?.contextInfo?.forwardedNewsletterMessageInfo) {
