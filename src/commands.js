@@ -628,11 +628,15 @@ const list = [
     }
   } },
 
-  { name: 'jid', aliases: ['channeljid', 'cjid', 'getjid'], category: 'Utility', description: 'Get JID of a WhatsApp channel or chat', run: async ({ sock, jid, message, args = [], reply, react = noopReact, config }) => {
+  { name: 'jid', aliases: ['channeljid', 'cjid', 'getjid'], category: 'Utility', description: 'Get JID of a WhatsApp channel or chat', run: async ({ sock, jid, message, args = [], reply, react = noopReact, getCachedMessage, config }) => {
     const quoted = getQuotedTarget(message, jid)
-    const msgCtx = extractContextInfo(unwrapFullMessage(message.message))
-    const quotedCtx = quoted?.rawContent ? extractContextInfo(quoted.rawContent) : null
-    const fwdInfo = msgCtx?.forwardedNewsletterMessageInfo || quotedCtx?.forwardedNewsletterMessageInfo
+    const msgCtx = extractContextInfo(message)
+    const quotedCtx = quoted?.rawContent ? extractContextInfo({ message: quoted.rawContent }) : null
+    const cachedMsg = (!quotedCtx?.forwardedNewsletterMessageInfo && getCachedMessage && quoted?.key?.id)
+      ? getCachedMessage(quoted.key.remoteJid, quoted.key.id)
+      : null
+    const cachedCtx = cachedMsg ? extractContextInfo(cachedMsg) : null
+    const fwdInfo = msgCtx?.forwardedNewsletterMessageInfo || quotedCtx?.forwardedNewsletterMessageInfo || cachedCtx?.forwardedNewsletterMessageInfo
     const textCandidate = (args.join(' ').trim() || getText(quoted?.content || {})).trim()
     const urlMatch = textCandidate.match(/https?:\/\/(?:www\.)?whatsapp\.com\/channel\/[A-Za-z0-9]+/i)
     const channelLink = urlMatch ? parseChannelUrl(urlMatch[0]) : null
