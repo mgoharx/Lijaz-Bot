@@ -350,7 +350,7 @@ async function connect() {
               `*Status :* 🟢 Connected & Active\n` +
               `*Commands :* ${new Set(commands.values()).size}\n` +
               `*Prefix :* ${config.prefix}\n` +
-              `*Anti-Delete :* Active (24/7)\n\n` +
+              `*Anti-Delete :* Active (24/7)\n` +
               `Type *${config.prefix}menu* for commands.`
             const formattedBoot = styleOutgoing(bootBody, { botName: config.botName, title: 'BOT ACTIVE' })
             let styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
@@ -360,8 +360,8 @@ async function connect() {
             }
             await botSender.send(sock, myJid, styledBoot)
             pushLog(styledBoot?.contextInfo?.forwardedNewsletterMessageInfo
-              ? 'Bot Active message sent to your WhatsApp Inbox (with View channel).'
-              : 'Bot Active message sent to your WhatsApp Inbox (channel lookup failed).')
+              ? 'Bot active notice sent.'
+              : 'Bot active notice sent (no channel banner).')
           }
 
           if (!(await shouldSendSessionId(sessionPath))) return
