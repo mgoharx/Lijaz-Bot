@@ -8,6 +8,7 @@ import { unwrapFullMessage } from './anti-delete.js'
 import { uploadedMedia, readUploadedMedia } from './media-files.js'
 import { facebookUrl, downloadFacebook } from './facebook-links.js'
 import { sleepJitter } from './safety.js'
+import { parseChannelUrl } from './channel-link.js'
 import {
   tiktokUrl, downloadTikTok,
   instagramUrl, downloadInstagram,
@@ -625,6 +626,50 @@ const list = [
       await react('❌')
       await reply('*Error :* ' + (err?.message || 'Could not convert video to MP3.'))
     }
+  } },
+
+  { name: 'jid', aliases: ['channeljid', 'cjid', 'getjid'], category: 'Utility', description: 'Get JID of a WhatsApp channel or chat', run: async ({ sock, jid, message, args = [], reply, react = noopReact, config }) => {
+    const quoted = getQuotedTarget(message, jid)
+    const msgCtx = extractContextInfo(unwrapFullMessage(message.message))
+    const quotedCtx = quoted?.rawContent ? extractContextInfo(quoted.rawContent) : null
+    const fwdInfo = msgCtx?.forwardedNewsletterMessageInfo || quotedCtx?.forwardedNewsletterMessageInfo
+    const textCandidate = (args.join(' ').trim() || getText(quoted?.content || {})).trim()
+    const urlMatch = textCandidate.match(/https?:\/\/(?:www\.)?whatsapp\.com\/channel\/[A-Za-z0-9]+/i)
+    const channelLink = urlMatch ? parseChannelUrl(urlMatch[0]) : null
+
+    if (channelLink) {
+      await react('⏳')
+      try {
+        const meta = await sock.newsletterMetadata('invite', channelLink.code)
+        if (!meta?.id || !/^\d+@newsletter$/.test(meta.id)) {
+          throw new Error('Could not find channel JID from that link.')
+        }
+        const name = meta.name || 'WhatsApp Channel'
+        await reply(`*Type :* Channel\n*Name :* ${name}\n*JID :* ${meta.id}\n*Config :* "jid": "${meta.id}"`)
+        await react('✅')
+      } catch (err) {
+        await react('❌')
+        await reply('*Error :* ' + (err?.message || 'Could not fetch channel JID.'))
+      }
+      return
+    }
+
+    if (fwdInfo?.newsletterJid) {
+      const name = fwdInfo.newsletterName || 'WhatsApp Channel'
+      await reply(`*Type :* Channel\n*Name :* ${name}\n*JID :* ${fwdInfo.newsletterJid}\n*Config :* "jid": "${fwdInfo.newsletterJid}"`)
+      await react('✅')
+      return
+    }
+
+    if (jid?.endsWith('@newsletter')) {
+      await reply(`*Type :* Channel\n*JID :* ${jid}\n*Config :* "jid": "${jid}"`)
+      await react('✅')
+      return
+    }
+
+    const chatType = jid?.endsWith('@g.us') ? 'Group' : 'Chat'
+    await reply(`*Type :* ${chatType}\n*JID :* ${jid}\n*Channel Tip :* Send ${config.prefix}jid <channel link> or reply to a forwarded channel post.`)
+    await react('✅')
   } }
 ]
 
