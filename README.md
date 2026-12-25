@@ -68,28 +68,6 @@ Default prefix: `.`
    - Paste it in the **Deploy** tab and click **Activate & Start Bot**.
    - *(Optional)* Set `SESSION_ID` in Render's **Environment** tab so the session auto-restores across restarts.
 
-## Configuration (`config.json`)
-
-```json
-{
-  "botName": "Lijaz Bot",
-  "prefix": ".",
-  "ownerName": "Lijaz",
-  "ownerPhone": "+923003303465",
-  "ownerRole": "Developer",
-  "timezone": "Asia/Karachi",
-  "welcome": false,
-  "debugMessages": false,
-  "channel": {
-    "name": "",
-    "url": "https://whatsapp.com/channel/0029Vb9m3PjLNSa6fQz6Rw0Y",
-    "jid": "120363414667296412@newsletter"
-  }
-}
-```
-
-> Make sure `channel.jid` is the full 18-digit `...@newsletter` ID obtained via `.jid` on a forwarded channel post.
-
 ## Testing
 
 ```bash
