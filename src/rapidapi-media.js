@@ -1,8 +1,17 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import ffmpegStatic from 'ffmpeg-static'
+
+const execute = promisify(execFile)
 const MAX_BYTES = 64 * 1024 * 1024
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
 const MUXED_ITAGS = new Set([18, 22, 37, 38, 43, 44, 45, 46, 59, 78, 82, 83, 84, 85, 92, 93, 94, 95, 96])
 const VIDEO_ONLY_ITAGS = new Set([133, 134, 135, 136, 137, 138, 160, 242, 243, 244, 247, 248, 264, 266, 271, 272, 278, 298, 299, 302, 303, 308, 313, 315, 394, 395, 396, 397, 398, 399, 400, 401])
+const AUDIO_ONLY_ITAGS = new Set([139, 140, 141, 171, 172, 249, 250, 251, 256, 258, 325, 328])
 
 export function getRapidApiConfig(env = process.env) {
   const key = String(env.RAPIDAPI_KEY || '').trim()
@@ -77,7 +86,7 @@ function detectAudioState(node, mime, parentKey, itag, url) {
   if (node.hasAudio === false || node.has_audio === false || node.audio === false || node.withAudio === false || node.hasAudio === 0) return 'no'
 
   if (typeof node.audioChannels === 'number' && node.audioChannels > 0) return 'yes'
-  if (node.audioChannels === 0 || node.audioChannels === null && 'audioChannels' in node) return 'no'
+  if (node.audioChannels === 0 || (node.audioChannels === null && 'audioChannels' in node)) return 'no'
 
   if (typeof node.audioQuality === 'string' && node.audioQuality.trim()) return 'yes'
   if (node.audioQuality === null && 'audioQuality' in node) return 'no'
@@ -92,7 +101,6 @@ function detectAudioState(node, mime, parentKey, itag, url) {
   }
 
   if (parent.includes('videoonly') || parent.includes('adaptive')) return 'no'
-  if (mime.includes('video/webm')) return 'unknown'
   return 'unknown'
 }
 
@@ -108,7 +116,7 @@ function looksLikeVideoUrl(url) {
   )
 }
 
-function collectMediaCandidates(node, out = { videos: [], images: [] }, seen = new Set(), depth = 0, parentKey = '') {
+function collectMediaCandidates(node, out = { videos: [], audios: [], images: [] }, seen = new Set(), depth = 0, parentKey = '') {
   if (!node || depth > 10 || typeof node === 'string') return out
   if (typeof node === 'object') {
     if (seen.has(node)) return out
@@ -138,22 +146,41 @@ function collectMediaCandidates(node, out = { videos: [], images: [] }, seen = n
   const ext = String(node.extension || node.ext || node.format || '').toLowerCase()
   const label = String(node.quality || node.qualityLabel || node.label || node.resolution || '').toLowerCase()
   const height = Number(node.height || label.match(/(\d{3,4})p/)?.[1] || 0)
+  const parent = parentKey.toLowerCase()
 
   if (url && /^https?:\/\//i.test(url)) {
     const lower = url.toLowerCase()
-    const isAudioOnly = mime.startsWith('audio/') || ['mp3', 'm4a', 'opus', 'wav'].includes(ext)
-    const isImage = !isAudioOnly && (mime.includes('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(ext) || /\.(jpe?g|png|webp)(\?|$)/i.test(lower))
+    const itag = getItag(node, url)
+    const isAudioOnly = (
+      AUDIO_ONLY_ITAGS.has(itag) ||
+      mime.startsWith('audio/') ||
+      ['mp3', 'm4a', 'opus', 'wav', 'aac'].includes(ext) ||
+      (parent.includes('audio') && !mime.includes('video/'))
+    )
+    const isImage = !isAudioOnly && (
+      mime.includes('image/') ||
+      ['jpg', 'jpeg', 'png', 'webp'].includes(ext) ||
+      /\.(jpe?g|png|webp)(\?|$)/i.test(lower)
+    )
     const isVideo = !isAudioOnly && !isImage && (
       mime.includes('video/') ||
       ext === 'mp4' ||
       ext === 'webm' ||
       label === 'hd' ||
       label === 'sd' ||
-      parentKey.toLowerCase().includes('video') ||
+      parent.includes('video') ||
+      parent.includes('renderable') ||
       looksLikeVideoUrl(url)
     )
-    if (isVideo) {
-      const itag = getItag(node, url)
+
+    if (isAudioOnly) {
+      out.audios.push({
+        url,
+        itag,
+        isM4a: mime.includes('mp4') || mime.includes('m4a') || ext === 'm4a' || [139, 140, 141].includes(itag),
+        bitrate: Number(node.bitrate || node.averageBitrate || (lower.includes('itag=140') ? 128000 : 0))
+      })
+    } else if (isVideo) {
       const audioState = detectAudioState(node, mime, parentKey, itag, url)
       out.videos.push({
         url,
@@ -198,6 +225,21 @@ function rankVideos(candidates) {
   })
 }
 
+function rankAudios(candidates) {
+  const unique = []
+  const seen = new Set()
+  for (const item of candidates) {
+    if (seen.has(item.url)) continue
+    seen.add(item.url)
+    unique.push(item)
+  }
+  return unique.sort((a, b) => {
+    const aScore = (a.isM4a ? 10000 : 0) + (a.bitrate || 0) / 1000
+    const bScore = (b.isM4a ? 10000 : 0) + (b.bitrate || 0) / 1000
+    return bScore - aScore
+  })
+}
+
 async function fetchMediaBuffer(url, maxBytes = MAX_BYTES) {
   const res = await fetch(url, {
     method: 'GET',
@@ -217,6 +259,34 @@ async function fetchMediaBuffer(url, maxBytes = MAX_BYTES) {
   }
   const contentType = (res.headers.get('content-type') || '').toLowerCase().split(';')[0]
   return { buffer, contentType }
+}
+
+async function mergeVideoAndAudio(videoBuffer, audioBuffer) {
+  if (!ffmpegStatic) throw new Error('ffmpeg-static not available for audio merge')
+  const dir = await mkdtemp(join(tmpdir(), 'lijaz-rapid-merge-'))
+  try {
+    const vPath = join(dir, 'video.mp4')
+    const aPath = join(dir, 'audio.m4a')
+    const outPath = join(dir, 'out.mp4')
+    await writeFile(vPath, videoBuffer)
+    await writeFile(aPath, audioBuffer)
+    await execute(ffmpegStatic, [
+      '-y', '-i', vPath, '-i', aPath,
+      '-c:v', 'copy',
+      '-c:a', 'aac',
+      '-b:a', '128k',
+      '-movflags', '+faststart',
+      '-shortest',
+      outPath
+    ], { timeout: 60000, maxBuffer: 2 * 1024 * 1024, windowsHide: true })
+    const merged = await readFile(outPath)
+    if (!merged.length || merged.length > MAX_BYTES) {
+      throw new Error(`Merged video invalid or too large (${(merged.length / 1024 / 1024).toFixed(1)} MB)`)
+    }
+    return merged
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 export async function downloadYouTubeViaRapidApi(input, log = console.log) {
@@ -250,17 +320,20 @@ export async function downloadYouTubeViaRapidApi(input, log = console.log) {
     ...(Array.isArray(data?.data?.renderableVideos) ? data.data.renderableVideos : []),
     ...(Array.isArray(data?.contents?.renderableVideos) ? data.contents.renderableVideos : [])
   ]
-  const rendered = collectMediaCandidates(preferredPool, { videos: [], images: [] }, new Set(), 0, 'renderableVideos').videos
-  const all = collectMediaCandidates(data).videos
-  const pool = [...rendered, ...all]
-  const ranked = rankVideos(pool)
-  if (!ranked.length) {
+  const rendered = collectMediaCandidates(preferredPool, { videos: [], audios: [], images: [] }, new Set(), 0, 'renderableVideos')
+  const all = collectMediaCandidates(data)
+  const rankedVideos = rankVideos([...rendered.videos, ...all.videos])
+  const rankedAudios = rankAudios(all.audios)
+
+  if (!rankedVideos.length) {
     log(`[YT] RapidAPI debug: ${summarizePayload(data)}`)
     throw new Error(`RapidAPI returned no downloadable YouTube video URL (${summarizePayload(data)}).`)
   }
 
-  const withAudio = ranked.filter(c => c.audioState !== 'no')
-  const tryOrder = withAudio.length ? withAudio : ranked
+  log(`[YT] RapidAPI found ${rankedVideos.length} video(s), ${rankedAudios.length} audio(s)`)
+
+  const verifiedWithAudio = rankedVideos.filter(c => c.audioState === 'yes')
+  const tryOrder = verifiedWithAudio.length ? verifiedWithAudio : rankedVideos
 
   let lastErr = null
   for (const candidate of tryOrder.slice(0, 3)) {
@@ -268,9 +341,22 @@ export async function downloadYouTubeViaRapidApi(input, log = console.log) {
       log(`[YT] RapidAPI picking: ${candidate.height || '?'}p audio=${candidate.audioState} itag=${candidate.itag || '-'} mp4=${candidate.isMp4}`)
       const { buffer, contentType } = await fetchMediaBuffer(candidate.url)
       if (buffer.length < 10_000) throw new Error('Video response too small')
-      log(`[YT] RapidAPI ready (${(buffer.length / 1024 / 1024).toFixed(2)} MB): ${title}`)
+
+      let finalBuffer = buffer
+      if (candidate.audioState !== 'yes' && rankedAudios.length && ffmpegStatic) {
+        try {
+          log(`[YT] RapidAPI merging separate audio (${rankedAudios[0].itag || 'audio'}) via ffmpeg...`)
+          const audioRes = await fetchMediaBuffer(rankedAudios[0].url, 25 * 1024 * 1024)
+          finalBuffer = await mergeVideoAndAudio(buffer, audioRes.buffer)
+          log(`[YT] RapidAPI ffmpeg merge complete (${(finalBuffer.length / 1024 / 1024).toFixed(2)} MB)`)
+        } catch (mergeErr) {
+          log(`[YT] ⚠️ RapidAPI audio merge failed: ${mergeErr?.message || mergeErr}`)
+        }
+      }
+
+      log(`[YT] RapidAPI ready (${(finalBuffer.length / 1024 / 1024).toFixed(2)} MB): ${title}`)
       return {
-        buffer,
+        buffer: finalBuffer,
         title,
         mimetype: contentType.startsWith('video/') ? contentType : 'video/mp4',
         extension: 'mp4',
@@ -287,15 +373,13 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
   const cfg = getRapidApiConfig()
   if (!cfg) return null
 
-  const customPath = String(process.env.RAPIDAPI_FB_PATH || '').trim()
-  if (!customPath) {
-    throw new Error('Set RAPIDAPI_FB_PATH in Render Environment Variables to enable RapidAPI Facebook fallback.')
-  }
+  const customPath = String(process.env.RAPIDAPI_FB_PATH || '/facebook/v3/post/details').trim()
   const sep = customPath.includes('?') ? '&' : '?'
-  const pathWithQuery = `${customPath.startsWith('/') ? '' : '/'}${customPath}${sep}url=${encodeURIComponent(url)}`
+  const extraParams = customPath.includes('renderableFormats') ? '' : '&renderableFormats=720p,360p,lowres'
+  const pathWithQuery = `${customPath.startsWith('/') ? '' : '/'}${customPath}${sep}url=${encodeURIComponent(url)}${extraParams}`
   const apiUrl = new URL(pathWithQuery, `https://${cfg.host}`).href
 
-  log(`[FB] Trying RapidAPI (${cfg.host})...`)
+  log(`[FB] Trying RapidAPI (${cfg.host}) via ${customPath}...`)
   const res = await fetch(apiUrl, {
     method: 'GET',
     signal: AbortSignal.timeout(45000),
@@ -311,17 +395,28 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
   if (!res.ok) {
     throw new Error(`RapidAPI HTTP ${res.status}: ${data?.message || data?.error || rawText.slice(0, 160) || 'request failed'}`)
   }
-  const { videos, images } = collectMediaCandidates(data)
+
+  const { videos, audios, images } = collectMediaCandidates(data)
   const rankedVideos = rankVideos(videos)
+  const rankedAudios = rankAudios(audios)
   let lastErr = null
+
   if (rankedVideos.length) {
+    log(`[FB] RapidAPI found ${rankedVideos.length} video(s), ${rankedAudios.length} audio(s)`)
     for (const v of rankedVideos.slice(0, 3)) {
       try {
         const { buffer, contentType } = await fetchMediaBuffer(v.url)
         if (buffer.length < 10_000) continue
-        log(`[FB] RapidAPI video ready (${(buffer.length / 1024 / 1024).toFixed(2)} MB)`)
+        let finalBuffer = buffer
+        if (v.audioState !== 'yes' && rankedAudios.length && ffmpegStatic) {
+          try {
+            const audioRes = await fetchMediaBuffer(rankedAudios[0].url, 25 * 1024 * 1024)
+            finalBuffer = await mergeVideoAndAudio(buffer, audioRes.buffer)
+          } catch { /* keep video if merge fails */ }
+        }
+        log(`[FB] RapidAPI video ready (${(finalBuffer.length / 1024 / 1024).toFixed(2)} MB)`)
         return {
-          items: [{ buffer, isVideo: true, mimetype: contentType.startsWith('video/') ? contentType : 'video/mp4' }],
+          items: [{ buffer: finalBuffer, isVideo: true, mimetype: contentType.startsWith('video/') ? contentType : 'video/mp4' }],
           source: 'rapidapi'
         }
       } catch (err) { lastErr = err }
