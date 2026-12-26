@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import youtubeDl from 'youtube-dl-exec'
 import ffmpegStatic from 'ffmpeg-static'
+import { downloadFacebookViaRapidApi } from './rapidapi-media.js'
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const COOKIES_PATH = join(PROJECT_ROOT, 'cookies.txt')
@@ -419,6 +420,15 @@ export async function downloadFacebook(input, log = console.log) {
     const msg = err?.message || 'unknown'
     errors.push(`fb-html: ${msg}`)
     log(`[FB] ❌ fb-html failed: ${msg}`)
+  }
+
+  try {
+    const apiRes = await downloadFacebookViaRapidApi(normalized || input, log)
+    if (apiRes) return apiRes
+  } catch (err) {
+    const msg = err?.message || 'unknown'
+    errors.push(`rapidapi: ${msg}`)
+    log(`[FB] ❌ RapidAPI failed: ${msg}`)
   }
 
   log(`[FB] 0% ALL METHODS FAILED -> ${errors.join(' | ')}`)

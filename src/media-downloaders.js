@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import youtubeDl from 'youtube-dl-exec'
 import ffmpegStatic from 'ffmpeg-static'
 import { igdl } from 'ruhend-scraper'
+import { downloadYouTubeViaRapidApi } from './rapidapi-media.js'
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const COOKIES_PATH = join(PROJECT_ROOT, 'cookies.txt')
@@ -862,6 +863,17 @@ export async function downloadYouTube(input, log = console.log) {
       const msg = err?.stderr?.trim()?.split('\n').at(-1) || err?.message || 'unknown'
       errors.push(`${s.label}: ${msg}`)
       log(`[YT] ❌ ${s.label} failed: ${msg}`)
+    }
+  }
+
+  if (directUrl || raw) {
+    try {
+      const apiRes = await downloadYouTubeViaRapidApi(directUrl || raw, log)
+      if (apiRes) return apiRes
+    } catch (err) {
+      const msg = err?.message || 'unknown'
+      errors.push(`rapidapi: ${msg}`)
+      log(`[YT] ❌ RapidAPI failed: ${msg}`)
     }
   }
 
