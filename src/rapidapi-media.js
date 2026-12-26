@@ -299,15 +299,28 @@ async function mergeVideoAndAudio(videoBuffer, audioBuffer) {
     const outPath = join(dir, 'out.mp4')
     await writeFile(vPath, videoBuffer)
     await writeFile(aPath, audioBuffer)
-    await execute(ffmpegStatic, [
-      '-y', '-i', vPath, '-i', aPath,
-      '-c:v', 'copy',
-      '-c:a', 'aac',
-      '-b:a', '128k',
-      '-movflags', '+faststart',
-      '-shortest',
-      outPath
-    ], { timeout: 60000, maxBuffer: 2 * 1024 * 1024, windowsHide: true })
+    try {
+      // Fast stream copy (~1s, zero re-encoding, preserves original AAC audio)
+      await execute(ffmpegStatic, [
+        '-y', '-i', vPath, '-i', aPath,
+        '-c:v', 'copy',
+        '-c:a', 'copy',
+        '-movflags', '+faststart',
+        '-shortest',
+        outPath
+      ], { timeout: 60000, maxBuffer: 2 * 1024 * 1024, windowsHide: true })
+    } catch {
+      // Fallback: re-encode non-AAC audio (e.g. Opus/WebM) with generous timeout for cloud CPUs
+      await execute(ffmpegStatic, [
+        '-y', '-i', vPath, '-i', aPath,
+        '-c:v', 'copy',
+        '-c:a', 'aac',
+        '-b:a', '128k',
+        '-movflags', '+faststart',
+        '-shortest',
+        outPath
+      ], { timeout: 180000, maxBuffer: 2 * 1024 * 1024, windowsHide: true })
+    }
     const merged = await readFile(outPath)
     if (!merged.length || merged.length > MAX_BYTES) {
       throw new Error(`Merged video invalid or too large (${(merged.length / 1024 / 1024).toFixed(1)} MB)`)
