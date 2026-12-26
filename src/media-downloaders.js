@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import youtubeDl from 'youtube-dl-exec'
 import ffmpegStatic from 'ffmpeg-static'
 import { igdl } from 'ruhend-scraper'
-import { downloadYouTubeViaRapidApi, getRapidApiConfig } from './rapidapi-media.js'
+import { downloadInstagramViaRapidApi, downloadYouTubeViaRapidApi, getRapidApiConfig } from './rapidapi-media.js'
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const COOKIES_PATH = join(PROJECT_ROOT, 'cookies.txt')
@@ -468,6 +468,20 @@ export async function downloadInstagram(url, log = console.log) {
   }
 
   const errors = []
+
+  // Fast path: when RAPIDAPI_KEY is set, use RapidAPI directly (avoids Instagram 429 rate-limits on cloud hosts)
+  if (getRapidApiConfig()) {
+    try {
+      const apiRes = await downloadInstagramViaRapidApi(target, log)
+      if (apiRes) return apiRes
+    } catch (err) {
+      const msg = err?.message || 'unknown'
+      errors.push(`rapidapi: ${msg}`)
+      log(`[IG] ❌ RapidAPI failed: ${msg}`)
+      log(`[IG] 0% ALL METHODS FAILED -> ${errors.join(' | ')}`)
+      throw new Error('Instagram download failed.\n' + msg)
+    }
+  }
 
   // 1) For Reels/Videos: try yt-dlp direct download first (best audio+video merge)
   if (isReel) {

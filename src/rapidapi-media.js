@@ -537,3 +537,111 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
   }
   throw lastErr || new Error(`RapidAPI returned no downloadable Facebook media (${info}).`)
 }
+
+export function extractInstagramShortcode(input) {
+  const raw = String(input || '').trim()
+  const match = raw.match(/instagram\.com\/(?:[^/\s]+\/)?(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i)
+  if (match?.[1]) return match[1]
+  return /^[A-Za-z0-9_-]{8,20}$/.test(raw) ? raw : null
+}
+
+async function fetchInstagramEndpoint(cfg, shortcode, withRenderable, log) {
+  const extra = withRenderable ? '&renderableFormats=720p,360p,lowres' : ''
+  const endpoint = `/instagram/v3/media/post/details?shortcode=${encodeURIComponent(shortcode)}${extra}`
+  const apiUrl = new URL(endpoint, `https://${cfg.host}`).href
+
+  log(`[IG] Trying RapidAPI (${cfg.host}) for ${shortcode}${withRenderable ? ' (+render)' : ''}...`)
+  const res = await fetch(apiUrl, {
+    method: 'GET',
+    signal: AbortSignal.timeout(45000),
+    headers: {
+      'X-RapidAPI-Key': cfg.key,
+      'X-RapidAPI-Host': cfg.host,
+      Accept: 'application/json'
+    }
+  })
+  const rawText = await res.text()
+  let data = null
+  try { data = JSON.parse(rawText) } catch { data = null }
+  return { res, rawText, data }
+}
+
+export async function downloadInstagramViaRapidApi(url, log = console.log) {
+  const cfg = getRapidApiConfig()
+  if (!cfg) return null
+
+  const shortcode = extractInstagramShortcode(url)
+  if (!shortcode) throw new Error('Could not extract Instagram shortcode for RapidAPI.')
+
+  let { res, rawText, data } = await fetchInstagramEndpoint(cfg, shortcode, true, log)
+  if (!res.ok) {
+    throw new Error(`RapidAPI HTTP ${res.status}: ${formatErrValue(data?.message || data?.error || rawText) || 'request failed'}`)
+  }
+
+  if (data?.error && String(data.error.code || data.error.message || '').toLowerCase().includes('signin_required')) {
+    throw new Error('This Instagram post requires login (private or restricted).')
+  }
+
+  if (data?.error) {
+    log(`[IG] RapidAPI error with renderableFormats: ${formatErrValue(data.error)} — retrying plain...`)
+    const retry = await fetchInstagramEndpoint(cfg, shortcode, false, log)
+    if (retry.res.ok && retry.data && !retry.data.error) {
+      res = retry.res
+      rawText = retry.rawText
+      data = retry.data
+    } else if (retry.data?.error) {
+      data = retry.data
+    }
+  }
+
+  if (data?.error) {
+    throw new Error(`RapidAPI Instagram error: ${formatErrValue(data.error)}`)
+  }
+
+  const { videos, audios, images } = collectMediaCandidates(data)
+  const rankedVideos = rankVideos(videos)
+  const rankedAudios = rankAudios(audios)
+  let lastErr = null
+
+  if (rankedVideos.length) {
+    log(`[IG] RapidAPI found ${rankedVideos.length} video(s), ${rankedAudios.length} audio(s)`)
+    for (const v of rankedVideos.slice(0, 3)) {
+      try {
+        const { buffer, contentType } = await fetchMediaBuffer(v.url)
+        if (buffer.length < 10_000) continue
+        let finalBuffer = buffer
+        const hasAudio = await bufferHasAudioStream(buffer)
+        if (!hasAudio && rankedAudios.length && ffmpegStatic) {
+          try {
+            const audioRes = await fetchMediaBuffer(rankedAudios[0].url, 25 * 1024 * 1024)
+            finalBuffer = await mergeVideoAndAudio(buffer, audioRes.buffer)
+          } catch { /* keep video if merge fails */ }
+        }
+        log(`[IG] RapidAPI video ready (${(finalBuffer.length / 1024 / 1024).toFixed(2)} MB)`)
+        return {
+          items: [{ buffer: finalBuffer, isVideo: true, mimetype: contentType.startsWith('video/') ? contentType : 'video/mp4' }],
+          source: 'rapidapi'
+        }
+      } catch (err) { lastErr = err }
+    }
+  }
+
+  if (images.length) {
+    const items = []
+    for (const img of images.slice(0, 10)) {
+      try {
+        const { buffer, contentType } = await fetchMediaBuffer(img.url)
+        if (buffer.length < 5_000) continue
+        items.push({ buffer, isVideo: false, mimetype: contentType.startsWith('image/') ? contentType : 'image/jpeg' })
+      } catch (err) { lastErr = err }
+    }
+    if (items.length) {
+      log(`[IG] RapidAPI photo(s) ready: ${items.length}`)
+      return { items, source: 'rapidapi' }
+    }
+  }
+
+  const info = summarizePayload(data)
+  log(`[IG] RapidAPI debug: ${info}`)
+  throw lastErr || new Error(`RapidAPI returned no downloadable Instagram media (${info}).`)
+}
