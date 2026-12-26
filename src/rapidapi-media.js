@@ -43,11 +43,22 @@ export function extractYouTubeVideoId(input) {
   return null
 }
 
+function formatErrValue(val) {
+  if (val === null || val === undefined) return ''
+  if (typeof val === 'string') return val.slice(0, 260)
+  try {
+    return JSON.stringify(val).slice(0, 260)
+  } catch {
+    return String(val).slice(0, 260)
+  }
+}
+
 function summarizePayload(data) {
   if (data === null || data === undefined) return 'empty response'
   if (typeof data !== 'object') return `type=${typeof data}`
   const keys = Object.keys(data).slice(0, 12).join(', ')
-  const msg = data.message || data.error || data.detail || data?.data?.message || data?.data?.error || ''
+  const rawMsg = data.message ?? data.error ?? data.detail ?? data?.data?.message ?? data?.data?.error ?? ''
+  const msg = formatErrValue(rawMsg)
   const nested = data.contents || data.data?.contents || data.videos || data.data?.videos
   const nestedInfo = Array.isArray(nested)
     ? `nested_len=${nested.length}`
@@ -56,7 +67,7 @@ function summarizePayload(data) {
       : ''
   const parts = [`keys=[${keys}]`]
   if (nestedInfo) parts.push(nestedInfo)
-  if (msg) parts.push(`msg=${String(msg).slice(0, 160)}`)
+  if (msg) parts.push(`msg=${msg}`)
   if (data.status && typeof data.status !== 'object') parts.push(`status=${String(data.status).slice(0, 40)}`)
   return parts.join(' ')
 }
@@ -261,6 +272,24 @@ async function fetchMediaBuffer(url, maxBytes = MAX_BYTES) {
   return { buffer, contentType }
 }
 
+async function bufferHasAudioStream(videoBuffer) {
+  if (!ffmpegStatic) return true
+  const dir = await mkdtemp(join(tmpdir(), 'lijaz-probe-'))
+  try {
+    const vPath = join(dir, 'input.mp4')
+    await writeFile(vPath, videoBuffer)
+    let stderr = ''
+    try {
+      await execute(ffmpegStatic, ['-hide_banner', '-i', vPath], { timeout: 15000, maxBuffer: 1024 * 1024, windowsHide: true })
+    } catch (err) {
+      stderr = String(err?.stderr || '')
+    }
+    return /Stream #\d+:\d+.*Audio:/i.test(stderr)
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 async function mergeVideoAndAudio(videoBuffer, audioBuffer) {
   if (!ffmpegStatic) throw new Error('ffmpeg-static not available for audio merge')
   const dir = await mkdtemp(join(tmpdir(), 'lijaz-rapid-merge-'))
@@ -311,7 +340,7 @@ export async function downloadYouTubeViaRapidApi(input, log = console.log) {
   let data = null
   try { data = JSON.parse(rawText) } catch { data = null }
   if (!res.ok) {
-    throw new Error(`RapidAPI HTTP ${res.status}: ${data?.message || data?.error || rawText.slice(0, 160) || 'request failed'}`)
+    throw new Error(`RapidAPI HTTP ${res.status}: ${formatErrValue(data?.message || data?.error || rawText) || 'request failed'}`)
   }
 
   const title = String(data?.title || data?.data?.title || data?.contents?.title || 'YouTube Video').trim()
@@ -326,8 +355,9 @@ export async function downloadYouTubeViaRapidApi(input, log = console.log) {
   const rankedAudios = rankAudios(all.audios)
 
   if (!rankedVideos.length) {
-    log(`[YT] RapidAPI debug: ${summarizePayload(data)}`)
-    throw new Error(`RapidAPI returned no downloadable YouTube video URL (${summarizePayload(data)}).`)
+    const info = summarizePayload(data)
+    log(`[YT] RapidAPI debug: ${info}`)
+    throw new Error(`RapidAPI returned no downloadable YouTube video URL (${info}).`)
   }
 
   log(`[YT] RapidAPI found ${rankedVideos.length} video(s), ${rankedAudios.length} audio(s)`)
@@ -343,18 +373,22 @@ export async function downloadYouTubeViaRapidApi(input, log = console.log) {
       if (buffer.length < 10_000) throw new Error('Video response too small')
 
       let finalBuffer = buffer
-      if (candidate.audioState !== 'yes' && rankedAudios.length && ffmpegStatic) {
-        try {
-          log(`[YT] RapidAPI merging separate audio (${rankedAudios[0].itag || 'audio'}) via ffmpeg...`)
-          const audioRes = await fetchMediaBuffer(rankedAudios[0].url, 25 * 1024 * 1024)
-          finalBuffer = await mergeVideoAndAudio(buffer, audioRes.buffer)
-          log(`[YT] RapidAPI ffmpeg merge complete (${(finalBuffer.length / 1024 / 1024).toFixed(2)} MB)`)
-        } catch (mergeErr) {
-          log(`[YT] ⚠️ RapidAPI audio merge failed: ${mergeErr?.message || mergeErr}`)
+      const hasAudio = await bufferHasAudioStream(buffer)
+      if (!hasAudio) {
+        log('[YT] ⚠️ Downloaded video has NO audio track!')
+        if (rankedAudios.length && ffmpegStatic) {
+          try {
+            log(`[YT] Merging separate audio (${rankedAudios[0].itag || 'audio'}) via ffmpeg...`)
+            const audioRes = await fetchMediaBuffer(rankedAudios[0].url, 25 * 1024 * 1024)
+            finalBuffer = await mergeVideoAndAudio(buffer, audioRes.buffer)
+            log(`[YT] ffmpeg merge complete (${(finalBuffer.length / 1024 / 1024).toFixed(2)} MB)`)
+          } catch (mergeErr) {
+            log(`[YT] ❌ Audio merge failed: ${mergeErr?.message || mergeErr}`)
+          }
         }
       }
 
-      log(`[YT] RapidAPI ready (${(finalBuffer.length / 1024 / 1024).toFixed(2)} MB): ${title}`)
+      log(`[YT] RapidAPI ready (${(finalBuffer.length / 1024 / 1024).toFixed(2)} MB, audio=${hasAudio || finalBuffer !== buffer}): ${title}`)
       return {
         buffer: finalBuffer,
         title,
@@ -369,17 +403,13 @@ export async function downloadYouTubeViaRapidApi(input, log = console.log) {
   throw new Error(`RapidAPI video fetch failed: ${lastErr?.message || 'unknown'}`)
 }
 
-export async function downloadFacebookViaRapidApi(url, log = console.log) {
-  const cfg = getRapidApiConfig()
-  if (!cfg) return null
-
-  const customPath = String(process.env.RAPIDAPI_FB_PATH || '/facebook/v3/post/details').trim()
+async function fetchFacebookEndpoint(cfg, customPath, url, withRenderable, log) {
   const sep = customPath.includes('?') ? '&' : '?'
-  const extraParams = customPath.includes('renderableFormats') ? '' : '&renderableFormats=720p,360p,lowres'
+  const extraParams = withRenderable && !customPath.includes('renderableFormats') ? '&renderableFormats=720p,360p,lowres' : ''
   const pathWithQuery = `${customPath.startsWith('/') ? '' : '/'}${customPath}${sep}url=${encodeURIComponent(url)}${extraParams}`
   const apiUrl = new URL(pathWithQuery, `https://${cfg.host}`).href
 
-  log(`[FB] Trying RapidAPI (${cfg.host}) via ${customPath}...`)
+  log(`[FB] Trying RapidAPI (${cfg.host}) via ${customPath}${withRenderable ? ' (+render)' : ''}...`)
   const res = await fetch(apiUrl, {
     method: 'GET',
     signal: AbortSignal.timeout(45000),
@@ -392,8 +422,31 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
   const rawText = await res.text()
   let data = null
   try { data = JSON.parse(rawText) } catch { data = null }
+  return { res, rawText, data }
+}
+
+export async function downloadFacebookViaRapidApi(url, log = console.log) {
+  const cfg = getRapidApiConfig()
+  if (!cfg) return null
+
+  const customPath = String(process.env.RAPIDAPI_FB_PATH || '/facebook/v3/post/details').trim()
+  let { res, rawText, data } = await fetchFacebookEndpoint(cfg, customPath, url, true, log)
+
   if (!res.ok) {
-    throw new Error(`RapidAPI HTTP ${res.status}: ${data?.message || data?.error || rawText.slice(0, 160) || 'request failed'}`)
+    throw new Error(`RapidAPI HTTP ${res.status}: ${formatErrValue(data?.message || data?.error || rawText) || 'request failed'}`)
+  }
+
+  // If the API returned an error object when renderableFormats was requested, retry once without it
+  if (data?.error && !customPath.includes('renderableFormats')) {
+    log(`[FB] RapidAPI error with renderableFormats: ${formatErrValue(data.error)} — retrying plain...`)
+    const retry = await fetchFacebookEndpoint(cfg, customPath, url, false, log)
+    if (retry.res.ok && retry.data && !retry.data.error) {
+      res = retry.res
+      rawText = retry.rawText
+      data = retry.data
+    } else if (retry.data?.error) {
+      data = retry.data
+    }
   }
 
   const { videos, audios, images } = collectMediaCandidates(data)
@@ -408,7 +461,8 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
         const { buffer, contentType } = await fetchMediaBuffer(v.url)
         if (buffer.length < 10_000) continue
         let finalBuffer = buffer
-        if (v.audioState !== 'yes' && rankedAudios.length && ffmpegStatic) {
+        const hasAudio = await bufferHasAudioStream(buffer)
+        if (!hasAudio && rankedAudios.length && ffmpegStatic) {
           try {
             const audioRes = await fetchMediaBuffer(rankedAudios[0].url, 25 * 1024 * 1024)
             finalBuffer = await mergeVideoAndAudio(buffer, audioRes.buffer)
@@ -436,6 +490,10 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
       return { items, source: 'rapidapi' }
     }
   }
-  log(`[FB] RapidAPI debug: ${summarizePayload(data)}`)
-  throw lastErr || new Error(`RapidAPI returned no downloadable Facebook media (${summarizePayload(data)}).`)
+  const info = summarizePayload(data)
+  log(`[FB] RapidAPI debug: ${info}`)
+  if (data?.error) {
+    throw new Error(`RapidAPI Facebook error: ${formatErrValue(data.error)}`)
+  }
+  throw lastErr || new Error(`RapidAPI returned no downloadable Facebook media (${info}).`)
 }

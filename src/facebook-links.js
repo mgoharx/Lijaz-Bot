@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import youtubeDl from 'youtube-dl-exec'
 import ffmpegStatic from 'ffmpeg-static'
-import { downloadFacebookViaRapidApi } from './rapidapi-media.js'
+import { downloadFacebookViaRapidApi, getRapidApiConfig } from './rapidapi-media.js'
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const COOKIES_PATH = join(PROJECT_ROOT, 'cookies.txt')
@@ -290,6 +290,20 @@ export async function downloadFacebook(input, log = console.log) {
   log(`[FB] 10% Cookies file: ${existsSync(COOKIES_PATH) ? 'FOUND' : 'NOT FOUND (public mode)'}`)
 
   const errors = []
+
+  // Fast path: when RAPIDAPI_KEY is set, use RapidAPI directly (skips slow failing yt-dlp/HTML login loops on cloud hosts)
+  if (getRapidApiConfig()) {
+    try {
+      const apiRes = await downloadFacebookViaRapidApi(url, log)
+      if (apiRes) return apiRes
+    } catch (err) {
+      const msg = err?.message || 'unknown'
+      errors.push(`rapidapi: ${msg}`)
+      log(`[FB] ❌ RapidAPI failed: ${msg}`)
+      log(`[FB] 0% ALL METHODS FAILED -> ${errors.join(' | ')}`)
+      throw new Error('Facebook download failed.\n' + msg)
+    }
+  }
 
   // Resolve share/short links first so photo.php posts skip yt-dlp immediately
   const resolvedCheck = await resolveRedirectUrl(url)

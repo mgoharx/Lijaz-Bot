@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import youtubeDl from 'youtube-dl-exec'
 import ffmpegStatic from 'ffmpeg-static'
 import { igdl } from 'ruhend-scraper'
-import { downloadYouTubeViaRapidApi } from './rapidapi-media.js'
+import { downloadYouTubeViaRapidApi, getRapidApiConfig } from './rapidapi-media.js'
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const COOKIES_PATH = join(PROJECT_ROOT, 'cookies.txt')
@@ -840,6 +840,22 @@ export async function downloadYouTube(input, log = console.log) {
   log(`[YT] 5% Start: ${directUrl ? 'Link' : 'Search'} -> ${target}`)
   log(`[YT] 10% Cookies file: ${existsSync(COOKIES_PATH) ? 'FOUND' : 'NOT FOUND (public mode)'}`)
 
+  const errors = []
+
+  // Fast path: when RAPIDAPI_KEY is set, use RapidAPI directly (skips slow failing yt-dlp loops on cloud hosts)
+  if (directUrl && getRapidApiConfig()) {
+    try {
+      const apiRes = await downloadYouTubeViaRapidApi(directUrl, log)
+      if (apiRes) return apiRes
+    } catch (err) {
+      const msg = err?.message || 'unknown'
+      errors.push(`rapidapi: ${msg}`)
+      log(`[YT] ❌ RapidAPI failed: ${msg}`)
+      log(`[YT] 0% ALL METHODS FAILED -> ${errors.join(' | ')}`)
+      throw new Error('YouTube download failed.\n' + msg)
+    }
+  }
+
   const strategies = [
     { label: 'default+node', extraArgs: ['--js-runtimes', 'node'] },
     { label: 'tv+android_vr', extraArgs: ['--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=tv,android_vr'] },
@@ -847,7 +863,6 @@ export async function downloadYouTube(input, log = console.log) {
   ]
 
   const format = 'bestvideo[vcodec^=avc1][height<=720]+bestaudio[acodec^=mp4a]/best[ext=mp4][acodec!=none]/best[ext=mp4]/best'
-  const errors = []
 
   for (let i = 0; i < strategies.length; i++) {
     const s = strategies[i]
@@ -863,17 +878,6 @@ export async function downloadYouTube(input, log = console.log) {
       const msg = err?.stderr?.trim()?.split('\n').at(-1) || err?.message || 'unknown'
       errors.push(`${s.label}: ${msg}`)
       log(`[YT] ❌ ${s.label} failed: ${msg}`)
-    }
-  }
-
-  if (directUrl || raw) {
-    try {
-      const apiRes = await downloadYouTubeViaRapidApi(directUrl || raw, log)
-      if (apiRes) return apiRes
-    } catch (err) {
-      const msg = err?.message || 'unknown'
-      errors.push(`rapidapi: ${msg}`)
-      log(`[YT] ❌ RapidAPI failed: ${msg}`)
     }
   }
 
