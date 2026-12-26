@@ -626,11 +626,13 @@ export async function downloadInstagramViaRapidApi(url, log = console.log) {
     }
   }
 
-  if (images.length) {
+  const slideImages = extractInstagramPostImages(data)
+  if (slideImages.length) {
+    log(`[IG] RapidAPI found ${slideImages.length} unique photo slide(s)`)
     const items = []
-    for (const img of images.slice(0, 10)) {
+    for (const imgUrl of slideImages.slice(0, 12)) {
       try {
-        const { buffer, contentType } = await fetchMediaBuffer(img.url)
+        const { buffer, contentType } = await fetchMediaBuffer(imgUrl)
         if (buffer.length < 5_000) continue
         items.push({ buffer, isVideo: false, mimetype: contentType.startsWith('image/') ? contentType : 'image/jpeg' })
       } catch (err) { lastErr = err }
@@ -641,7 +643,116 @@ export async function downloadInstagramViaRapidApi(url, log = console.log) {
     }
   }
 
+  if (images.length) {
+    const bestSingle = [...images].sort((a, b) => (b.width || 0) - (a.width || 0))[0]
+    try {
+      const { buffer, contentType } = await fetchMediaBuffer(bestSingle.url)
+      if (buffer.length >= 5_000) {
+        log('[IG] RapidAPI photo(s) ready: 1')
+        return {
+          items: [{ buffer, isVideo: false, mimetype: contentType.startsWith('image/') ? contentType : 'image/jpeg' }],
+          source: 'rapidapi'
+        }
+      }
+    } catch (err) { lastErr = err }
+  }
+
   const info = summarizePayload(data)
   log(`[IG] RapidAPI debug: ${info}`)
   throw lastErr || new Error(`RapidAPI returned no downloadable Instagram media (${info}).`)
+}
+
+function getBestImageCandidate(candidates) {
+  let best = null
+  let bestScore = -1
+  for (const item of candidates || []) {
+    const url = typeof item === 'string' ? item
+      : item?.url || item?.src || item?.display_url || null
+    if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) continue
+    const w = Number(item?.width || item?.config_width || 0)
+    const h = Number(item?.height || item?.config_height || 0)
+    const score = w && h ? w * h : w || h || 0
+    if (score > bestScore || (score === bestScore && !best)) {
+      best = url
+      bestScore = score
+    }
+  }
+  return best
+}
+
+function pickBestImageFromSlide(slide) {
+  if (!slide || typeof slide !== 'object') return null
+  const node = slide.node && typeof slide.node === 'object' ? slide.node : slide
+
+  if (typeof node.display_url === 'string' && /^https?:\/\//i.test(node.display_url)) {
+    return node.display_url
+  }
+
+  const fromVersions = getBestImageCandidate(node.image_versions2?.candidates)
+  if (fromVersions) return fromVersions
+
+  const fromResources = getBestImageCandidate(node.display_resources)
+  if (fromResources) return fromResources
+
+  const fromThumbnails = getBestImageCandidate(node.thumbnail_resources)
+  if (fromThumbnails) return fromThumbnails
+
+  const fromImages = getBestImageCandidate(Array.isArray(node.images) ? node.images : null)
+  if (fromImages) return fromImages
+
+  const nested = collectMediaCandidates(node, { videos: [], audios: [], images: [] }, new Set(), 0, '').images
+  if (nested.length) {
+    return nested.sort((a, b) => (b.width || 0) - (a.width || 0))[0].url
+  }
+  return null
+}
+
+function findInstagramSlides(node, depth = 0, seen = new Set()) {
+  if (!node || typeof node !== 'object' || depth > 6 || seen.has(node)) return null
+  seen.add(node)
+
+  const sidecarEdges = node.edge_sidecar_to_children?.edges
+  if (Array.isArray(sidecarEdges) && sidecarEdges.length) return sidecarEdges
+
+  for (const key of ['carousel_media', 'slides', 'children']) {
+    if (Array.isArray(node[key]) && node[key].length) return node[key]
+  }
+
+  if (Array.isArray(node.contents) && node.contents.length) {
+    const first = node.contents[0]
+    if (first && typeof first === 'object' && (first.image_versions2 || first.display_url || first.display_resources || first.images || first.node)) {
+      return node.contents
+    }
+  }
+
+  for (const key of ['data', 'item', 'media', 'post', 'contents']) {
+    if (node[key] && typeof node[key] === 'object') {
+      const found = findInstagramSlides(node[key], depth + 1, seen)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+function extractInstagramPostImages(data) {
+  const slides = findInstagramSlides(data)
+  const urls = []
+  const seen = new Set()
+
+  if (Array.isArray(slides) && slides.length) {
+    for (const slide of slides) {
+      const bestUrl = pickBestImageFromSlide(slide)
+      if (bestUrl && !seen.has(bestUrl)) {
+        seen.add(bestUrl)
+        urls.push(bestUrl)
+      }
+    }
+    if (urls.length) return urls
+  }
+
+  const singleRoot = data?.data?.item || data?.data || data?.contents || data
+  const single = pickBestImageFromSlide(singleRoot)
+  if (single) return [single]
+
+  return []
 }
