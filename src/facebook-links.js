@@ -423,7 +423,7 @@ export async function downloadFacebook(input, log = console.log) {
   }
 
   try {
-    const apiRes = await downloadFacebookViaRapidApi(normalized || input, log)
+    const apiRes = await downloadFacebookViaRapidApi(url, log)
     if (apiRes) return apiRes
   } catch (err) {
     const msg = err?.message || 'unknown'

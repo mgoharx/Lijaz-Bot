@@ -1,6 +1,9 @@
 const MAX_BYTES = 64 * 1024 * 1024
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
+const MUXED_ITAGS = new Set([18, 22, 37, 38, 43, 44, 45, 46, 59, 78, 82, 83, 84, 85, 92, 93, 94, 95, 96])
+const VIDEO_ONLY_ITAGS = new Set([133, 134, 135, 136, 137, 138, 160, 242, 243, 244, 247, 248, 264, 266, 271, 272, 278, 298, 299, 302, 303, 308, 313, 315, 394, 395, 396, 397, 398, 399, 400, 401])
+
 export function getRapidApiConfig(env = process.env) {
   const key = String(env.RAPIDAPI_KEY || '').trim()
   const host = String(env.RAPIDAPI_HOST || 'social-media-video-downloader.p.rapidapi.com').trim()
@@ -49,6 +52,50 @@ function summarizePayload(data) {
   return parts.join(' ')
 }
 
+function getItag(node, url) {
+  const raw = Number(node?.itag || 0)
+  if (raw > 0) return raw
+  try {
+    const m = new URL(url).searchParams.get('itag')
+    return m ? Number(m) : 0
+  } catch {
+    return 0
+  }
+}
+
+function detectAudioState(node, mime, parentKey, itag, url) {
+  const parent = parentKey.toLowerCase()
+  const lowerUrl = url.toLowerCase()
+
+  if (parent.includes('renderable')) return 'yes'
+  if (lowerUrl.includes('/render') || lowerUrl.includes('renderable')) return 'yes'
+
+  if (MUXED_ITAGS.has(itag)) return 'yes'
+  if (VIDEO_ONLY_ITAGS.has(itag)) return 'no'
+
+  if (node.hasAudio === true || node.has_audio === true || node.audio === true || node.withAudio === true) return 'yes'
+  if (node.hasAudio === false || node.has_audio === false || node.audio === false || node.withAudio === false || node.hasAudio === 0) return 'no'
+
+  if (typeof node.audioChannels === 'number' && node.audioChannels > 0) return 'yes'
+  if (node.audioChannels === 0 || node.audioChannels === null && 'audioChannels' in node) return 'no'
+
+  if (typeof node.audioQuality === 'string' && node.audioQuality.trim()) return 'yes'
+  if (node.audioQuality === null && 'audioQuality' in node) return 'no'
+
+  const acodec = String(node.audioCodec || node.acodec || '').toLowerCase()
+  if (acodec && acodec !== 'none' && acodec !== 'null') return 'yes'
+  if (acodec === 'none') return 'no'
+
+  if (mime.includes('codecs=')) {
+    if (/(mp4a|aac|opus|vorbis|ec-3|ac-3)/i.test(mime)) return 'yes'
+    return 'no'
+  }
+
+  if (parent.includes('videoonly') || parent.includes('adaptive')) return 'no'
+  if (mime.includes('video/webm')) return 'unknown'
+  return 'unknown'
+}
+
 function looksLikeVideoUrl(url) {
   const lower = url.toLowerCase()
   return (
@@ -57,7 +104,7 @@ function looksLikeVideoUrl(url) {
     lower.includes('googlevideo.com') ||
     lower.includes('/proxy') ||
     lower.includes('rapidapi.com') ||
-    lower.includes('render') && lower.includes('video')
+    (lower.includes('render') && lower.includes('video'))
   )
 }
 
@@ -90,7 +137,6 @@ function collectMediaCandidates(node, out = { videos: [], images: [] }, seen = n
   const mime = String(node.mimeType || node.mime_type || node.mimetype || node.contentType || node.type || '').toLowerCase()
   const ext = String(node.extension || node.ext || node.format || '').toLowerCase()
   const label = String(node.quality || node.qualityLabel || node.label || node.resolution || '').toLowerCase()
-  const hasAudio = node.hasAudio !== false && node.audio !== false && !mime.includes('video/webm') && !parentKey.toLowerCase().includes('videoonly')
   const height = Number(node.height || label.match(/(\d{3,4})p/)?.[1] || 0)
 
   if (url && /^https?:\/\//i.test(url)) {
@@ -107,10 +153,14 @@ function collectMediaCandidates(node, out = { videos: [], images: [] }, seen = n
       looksLikeVideoUrl(url)
     )
     if (isVideo) {
+      const itag = getItag(node, url)
+      const audioState = detectAudioState(node, mime, parentKey, itag, url)
       out.videos.push({
         url,
         height,
-        hasAudio,
+        itag,
+        audioState,
+        hasAudio: audioState === 'yes',
         isMp4: mime.includes('mp4') || ext === 'mp4' || /\.mp4(\?|$)/i.test(lower) || !mime.includes('webm')
       })
     } else if (isImage) {
@@ -120,7 +170,7 @@ function collectMediaCandidates(node, out = { videos: [], images: [] }, seen = n
 
   for (const [field, h] of [['hd_url', 720], ['sd_url', 360], ['hd', 720], ['sd', 360]]) {
     if (typeof node[field] === 'string' && /^https?:\/\//i.test(node[field])) {
-      out.videos.push({ url: node[field], height: h, hasAudio: true, isMp4: true })
+      out.videos.push({ url: node[field], height: h, itag: 0, audioState: 'yes', hasAudio: true, isMp4: true })
     }
   }
 
@@ -140,8 +190,10 @@ function rankVideos(candidates) {
     unique.push(item)
   }
   return unique.sort((a, b) => {
-    const aScore = (a.hasAudio ? 1000 : 0) + (a.isMp4 ? 500 : 0) + (a.height > 0 && a.height <= 720 ? a.height : a.height ? 200 : 100)
-    const bScore = (b.hasAudio ? 1000 : 0) + (b.isMp4 ? 500 : 0) + (b.height > 0 && b.height <= 720 ? b.height : b.height ? 200 : 100)
+    const audioRank = (x) => (x.audioState === 'yes' ? 10000 : x.audioState === 'unknown' ? 2000 : 0)
+    const heightRank = (x) => (x.height > 0 && x.height <= 720 ? x.height : x.height ? 200 : 100)
+    const aScore = audioRank(a) + (a.isMp4 ? 500 : 0) + heightRank(a)
+    const bScore = audioRank(b) + (b.isMp4 ? 500 : 0) + heightRank(b)
     return bScore - aScore
   })
 }
@@ -200,15 +252,20 @@ export async function downloadYouTubeViaRapidApi(input, log = console.log) {
   ]
   const rendered = collectMediaCandidates(preferredPool, { videos: [], images: [] }, new Set(), 0, 'renderableVideos').videos
   const all = collectMediaCandidates(data).videos
-  const ranked = rankVideos(rendered.length ? rendered : all)
+  const pool = [...rendered, ...all]
+  const ranked = rankVideos(pool)
   if (!ranked.length) {
     log(`[YT] RapidAPI debug: ${summarizePayload(data)}`)
     throw new Error(`RapidAPI returned no downloadable YouTube video URL (${summarizePayload(data)}).`)
   }
 
+  const withAudio = ranked.filter(c => c.audioState !== 'no')
+  const tryOrder = withAudio.length ? withAudio : ranked
+
   let lastErr = null
-  for (const candidate of ranked.slice(0, 3)) {
+  for (const candidate of tryOrder.slice(0, 3)) {
     try {
+      log(`[YT] RapidAPI picking: ${candidate.height || '?'}p audio=${candidate.audioState} itag=${candidate.itag || '-'} mp4=${candidate.isMp4}`)
       const { buffer, contentType } = await fetchMediaBuffer(candidate.url)
       if (buffer.length < 10_000) throw new Error('Video response too small')
       log(`[YT] RapidAPI ready (${(buffer.length / 1024 / 1024).toFixed(2)} MB): ${title}`)
