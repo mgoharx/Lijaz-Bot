@@ -318,15 +318,10 @@ async function mergeVideoAndAudio(videoBuffer, audioBuffer) {
   }
 }
 
-export async function downloadYouTubeViaRapidApi(input, log = console.log) {
-  const cfg = getRapidApiConfig()
-  if (!cfg) return null
-  const videoId = extractYouTubeVideoId(input)
-  if (!videoId) throw new Error('Could not extract YouTube video ID for RapidAPI.')
-
-  const endpoint = `/youtube/v3/video/details?videoId=${encodeURIComponent(videoId)}&renderableFormats=720p,360p,lowres&urlAccess=proxied`
+async function fetchYouTubeEndpoint(cfg, videoId, extraQuery, log) {
+  const endpoint = `/youtube/v3/video/details?videoId=${encodeURIComponent(videoId)}&renderableFormats=720p,360p,lowres&urlAccess=proxied${extraQuery}`
   const apiUrl = new URL(endpoint, `https://${cfg.host}`).href
-  log(`[YT] Trying RapidAPI (${cfg.host}) for ${videoId}...`)
+  log(`[YT] Trying RapidAPI (${cfg.host}) for ${videoId}${extraQuery ? ` (${extraQuery.slice(1)})` : ''}...`)
   const res = await fetch(apiUrl, {
     method: 'GET',
     signal: AbortSignal.timeout(45000),
@@ -339,8 +334,35 @@ export async function downloadYouTubeViaRapidApi(input, log = console.log) {
   const rawText = await res.text()
   let data = null
   try { data = JSON.parse(rawText) } catch { data = null }
+  return { res, rawText, data }
+}
+
+export async function downloadYouTubeViaRapidApi(input, log = console.log) {
+  const cfg = getRapidApiConfig()
+  if (!cfg) return null
+  const videoId = extractYouTubeVideoId(input)
+  if (!videoId) throw new Error('Could not extract YouTube video ID for RapidAPI.')
+
+  let { res, rawText, data } = await fetchYouTubeEndpoint(cfg, videoId, '', log)
   if (!res.ok) {
     throw new Error(`RapidAPI HTTP ${res.status}: ${formatErrValue(data?.message || data?.error || rawText) || 'request failed'}`)
+  }
+
+  // If RapidAPI hit YouTube bot_check on its default country proxy, retry once with countryCode=US
+  if (data?.error && String(data.error.code || data.error.message || '').toLowerCase().includes('bot_check')) {
+    log(`[YT] RapidAPI hit bot_check (${formatErrValue(data.error)}) — retrying with countryCode=US...`)
+    const retry = await fetchYouTubeEndpoint(cfg, videoId, '&countryCode=US', log)
+    if (retry.res.ok && retry.data) {
+      res = retry.res
+      rawText = retry.rawText
+      data = retry.data
+    }
+  }
+
+  if (data?.error) {
+    const errText = formatErrValue(data.error)
+    log(`[YT] RapidAPI error: ${errText}`)
+    throw new Error(`RapidAPI YouTube error: ${errText}`)
   }
 
   const title = String(data?.title || data?.data?.title || data?.contents?.title || 'YouTube Video').trim()
@@ -436,7 +458,12 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
     throw new Error(`RapidAPI HTTP ${res.status}: ${formatErrValue(data?.message || data?.error || rawText) || 'request failed'}`)
   }
 
-  // If the API returned an error object when renderableFormats was requested, retry once without it
+  // If Facebook explicitly requires login, fail immediately without wasting a second API request
+  if (data?.error && String(data.error.code || data.error.message || '').toLowerCase().includes('signin_required')) {
+    throw new Error('This Facebook post requires login (not public). Try a public Facebook video/reel/post.')
+  }
+
+  // If the API returned another error object when renderableFormats was requested, retry once without it
   if (data?.error && !customPath.includes('renderableFormats')) {
     log(`[FB] RapidAPI error with renderableFormats: ${formatErrValue(data.error)} — retrying plain...`)
     const retry = await fetchFacebookEndpoint(cfg, customPath, url, false, log)
