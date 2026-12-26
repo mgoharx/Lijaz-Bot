@@ -31,15 +31,45 @@ export function extractYouTubeVideoId(input) {
   return null
 }
 
-function collectMediaCandidates(node, out = { videos: [], images: [] }, seen = new Set(), depth = 0) {
-  if (!node || depth > 8 || typeof node === 'string') return out
+function summarizePayload(data) {
+  if (data === null || data === undefined) return 'empty response'
+  if (typeof data !== 'object') return `type=${typeof data}`
+  const keys = Object.keys(data).slice(0, 12).join(', ')
+  const msg = data.message || data.error || data.detail || data?.data?.message || data?.data?.error || ''
+  const nested = data.contents || data.data?.contents || data.videos || data.data?.videos
+  const nestedInfo = Array.isArray(nested)
+    ? `nested_len=${nested.length}`
+    : nested && typeof nested === 'object'
+      ? `nested_keys=[${Object.keys(nested).slice(0, 8).join(', ')}]`
+      : ''
+  const parts = [`keys=[${keys}]`]
+  if (nestedInfo) parts.push(nestedInfo)
+  if (msg) parts.push(`msg=${String(msg).slice(0, 160)}`)
+  if (data.status && typeof data.status !== 'object') parts.push(`status=${String(data.status).slice(0, 40)}`)
+  return parts.join(' ')
+}
+
+function looksLikeVideoUrl(url) {
+  const lower = url.toLowerCase()
+  return (
+    /\.mp4(\?|$)/i.test(lower) ||
+    lower.includes('videoplayback') ||
+    lower.includes('googlevideo.com') ||
+    lower.includes('/proxy') ||
+    lower.includes('rapidapi.com') ||
+    lower.includes('render') && lower.includes('video')
+  )
+}
+
+function collectMediaCandidates(node, out = { videos: [], images: [] }, seen = new Set(), depth = 0, parentKey = '') {
+  if (!node || depth > 10 || typeof node === 'string') return out
   if (typeof node === 'object') {
     if (seen.has(node)) return out
     seen.add(node)
   }
 
   if (Array.isArray(node)) {
-    for (const item of node) collectMediaCandidates(item, out, seen, depth + 1)
+    for (const item of node) collectMediaCandidates(item, out, seen, depth + 1, parentKey)
     return out
   }
 
@@ -48,34 +78,55 @@ function collectMediaCandidates(node, out = { videos: [], images: [] }, seen = n
       : typeof node.download_url === 'string' ? node.download_url
         : typeof node.videoUrl === 'string' ? node.videoUrl
           : typeof node.video_url === 'string' ? node.video_url
-            : null
+            : typeof node.mediaUrl === 'string' ? node.mediaUrl
+              : typeof node.renderUrl === 'string' ? node.renderUrl
+                : typeof node.streamUrl === 'string' ? node.streamUrl
+                  : typeof node.fileUrl === 'string' ? node.fileUrl
+                    : typeof node.downloadLink === 'string' ? node.downloadLink
+                      : typeof node.src === 'string' ? node.src
+                        : typeof node.link === 'string' ? node.link
+                          : null
 
-  const mime = String(node.mimeType || node.mimetype || node.contentType || '').toLowerCase()
-  const ext = String(node.extension || node.ext || '').toLowerCase()
-  const hasAudio = node.hasAudio !== false && !mime.includes('video/webm')
-  const height = Number(node.height || String(node.quality || node.label || '').match(/(\d{3,4})p/)?.[1] || 0)
+  const mime = String(node.mimeType || node.mime_type || node.mimetype || node.contentType || node.type || '').toLowerCase()
+  const ext = String(node.extension || node.ext || node.format || '').toLowerCase()
+  const label = String(node.quality || node.qualityLabel || node.label || node.resolution || '').toLowerCase()
+  const hasAudio = node.hasAudio !== false && node.audio !== false && !mime.includes('video/webm') && !parentKey.toLowerCase().includes('videoonly')
+  const height = Number(node.height || label.match(/(\d{3,4})p/)?.[1] || 0)
 
   if (url && /^https?:\/\//i.test(url)) {
     const lower = url.toLowerCase()
-    const isVideo = mime.includes('video/') || ext === 'mp4' || /\.mp4(\?|$)/i.test(lower) || node.quality === 'hd' || node.quality === 'sd'
-    const isImage = mime.includes('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(ext) || /\.(jpe?g|png|webp)(\?|$)/i.test(lower)
+    const isAudioOnly = mime.startsWith('audio/') || ['mp3', 'm4a', 'opus', 'wav'].includes(ext)
+    const isImage = !isAudioOnly && (mime.includes('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(ext) || /\.(jpe?g|png|webp)(\?|$)/i.test(lower))
+    const isVideo = !isAudioOnly && !isImage && (
+      mime.includes('video/') ||
+      ext === 'mp4' ||
+      ext === 'webm' ||
+      label === 'hd' ||
+      label === 'sd' ||
+      parentKey.toLowerCase().includes('video') ||
+      looksLikeVideoUrl(url)
+    )
     if (isVideo) {
-      out.videos.push({ url, height, hasAudio, isMp4: mime.includes('mp4') || ext === 'mp4' || /\.mp4(\?|$)/i.test(lower) })
+      out.videos.push({
+        url,
+        height,
+        hasAudio,
+        isMp4: mime.includes('mp4') || ext === 'mp4' || /\.mp4(\?|$)/i.test(lower) || !mime.includes('webm')
+      })
     } else if (isImage) {
       out.images.push({ url, width: Number(node.width || 0) })
     }
   }
 
-  if (typeof node.hd_url === 'string' && /^https?:\/\//i.test(node.hd_url)) {
-    out.videos.push({ url: node.hd_url, height: 720, hasAudio: true, isMp4: true })
-  }
-  if (typeof node.sd_url === 'string' && /^https?:\/\//i.test(node.sd_url)) {
-    out.videos.push({ url: node.sd_url, height: 360, hasAudio: true, isMp4: true })
+  for (const [field, h] of [['hd_url', 720], ['sd_url', 360], ['hd', 720], ['sd', 360]]) {
+    if (typeof node[field] === 'string' && /^https?:\/\//i.test(node[field])) {
+      out.videos.push({ url: node[field], height: h, hasAudio: true, isMp4: true })
+    }
   }
 
   for (const [k, v] of Object.entries(node)) {
-    if (k === 'thumbnails' || k === 'thumbnail' || k === 'avatar') continue
-    if (v && typeof v === 'object') collectMediaCandidates(v, out, seen, depth + 1)
+    if (['thumbnails', 'thumbnail', 'avatar', 'avatars', 'subtitles', 'captions', 'transcript'].includes(k)) continue
+    if (v && typeof v === 'object') collectMediaCandidates(v, out, seen, depth + 1, k)
   }
   return out
 }
@@ -134,20 +185,26 @@ export async function downloadYouTubeViaRapidApi(input, log = console.log) {
       Accept: 'application/json'
     }
   })
-  const data = await res.json().catch(() => null)
+  const rawText = await res.text()
+  let data = null
+  try { data = JSON.parse(rawText) } catch { data = null }
   if (!res.ok) {
-    throw new Error(`RapidAPI HTTP ${res.status}: ${data?.message || data?.error || 'request failed'}`)
+    throw new Error(`RapidAPI HTTP ${res.status}: ${data?.message || data?.error || rawText.slice(0, 160) || 'request failed'}`)
   }
 
-  const title = String(data?.title || data?.data?.title || 'YouTube Video').trim()
+  const title = String(data?.title || data?.data?.title || data?.contents?.title || 'YouTube Video').trim()
   const preferredPool = [
     ...(Array.isArray(data?.renderableVideos) ? data.renderableVideos : []),
-    ...(Array.isArray(data?.data?.renderableVideos) ? data.data.renderableVideos : [])
+    ...(Array.isArray(data?.data?.renderableVideos) ? data.data.renderableVideos : []),
+    ...(Array.isArray(data?.contents?.renderableVideos) ? data.contents.renderableVideos : [])
   ]
-  const rendered = collectMediaCandidates(preferredPool).videos
+  const rendered = collectMediaCandidates(preferredPool, { videos: [], images: [] }, new Set(), 0, 'renderableVideos').videos
   const all = collectMediaCandidates(data).videos
   const ranked = rankVideos(rendered.length ? rendered : all)
-  if (!ranked.length) throw new Error('RapidAPI returned no downloadable YouTube video URL.')
+  if (!ranked.length) {
+    log(`[YT] RapidAPI debug: ${summarizePayload(data)}`)
+    throw new Error(`RapidAPI returned no downloadable YouTube video URL (${summarizePayload(data)}).`)
+  }
 
   let lastErr = null
   for (const candidate of ranked.slice(0, 3)) {
@@ -191,9 +248,11 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
       Accept: 'application/json'
     }
   })
-  const data = await res.json().catch(() => null)
+  const rawText = await res.text()
+  let data = null
+  try { data = JSON.parse(rawText) } catch { data = null }
   if (!res.ok) {
-    throw new Error(`RapidAPI HTTP ${res.status}: ${data?.message || data?.error || 'request failed'}`)
+    throw new Error(`RapidAPI HTTP ${res.status}: ${data?.message || data?.error || rawText.slice(0, 160) || 'request failed'}`)
   }
   const { videos, images } = collectMediaCandidates(data)
   const rankedVideos = rankVideos(videos)
@@ -225,5 +284,6 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
       return { items, source: 'rapidapi' }
     }
   }
-  throw lastErr || new Error('RapidAPI returned no downloadable Facebook media.')
+  log(`[FB] RapidAPI debug: ${summarizePayload(data)}`)
+  throw lastErr || new Error(`RapidAPI returned no downloadable Facebook media (${summarizePayload(data)}).`)
 }
