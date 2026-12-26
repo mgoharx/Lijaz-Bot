@@ -23,16 +23,14 @@ export function formatMenu(config, commands, { name, category } = {}) {
   const bot = cleanName(config.botName)
   const lines = [
     '❖ ── ✦ *' + bot.toUpperCase() + '* ✦ ── ❖',
-    '  ✦ Welcome, ' + cleanName(name),
-    '  ✦ Owner : ' + cleanName(config.ownerName),
-    '  ✦ Prefix : ' + config.prefix + '  ·  Cmds : ' + new Set(commands.values()).size,
-    '╰━━━━━━━━━━┈⊷'
+    '✦ Welcome, ' + cleanName(name),
+    '✦ Owner : ' + cleanName(config.ownerName),
+    '✦ Prefix : ' + config.prefix + '  ·  Cmds : ' + new Set(commands.values()).size
   ]
   const visible = selected ? [selected] : sortCategories(groups)
   for (const [key, items] of visible) {
-    lines.push('', '┌─❖ *' + key + '*')
-    for (const item of items) lines.push('│ ◈ ' + config.prefix + item)
-    lines.push('└───────────')
+    lines.push('', '✦ *' + key + '*')
+    for (const item of items) lines.push('◈ ' + config.prefix + item)
   }
   lines.push('', 'Use ' + config.prefix + 'menu <category>')
   return lines.join('\n')
@@ -47,18 +45,16 @@ export function formatCommandList(config, commands) {
   const bot = cleanName(config.botName)
   const lines = [
     '❖ ── ✦ *' + bot.toUpperCase() + '* ✦ ── ❖',
-    '  ✦ Command List',
-    '  ✦ Prefix : ' + config.prefix + '  ·  Cmds : ' + new Set(commands.values()).size,
-    '╰━━━━━━━━━━┈⊷'
+    '✦ Command List',
+    '✦ Prefix : ' + config.prefix + '  ·  Cmds : ' + new Set(commands.values()).size
   ]
   for (const [category, items] of sortCategories(groups)) {
-    lines.push('', '┌─❖ *' + category + '*')
+    lines.push('', '✦ *' + category + '*')
     for (const item of items) {
-      lines.push('│ ◈ *' + config.prefix + item.name + '*')
-      if (item.aliases?.length) lines.push('│   Aliases · ' + item.aliases.map(alias => config.prefix + alias).join(', '))
-      lines.push('│   ' + item.description)
+      lines.push('◈ *' + config.prefix + item.name + '*')
+      if (item.aliases?.length) lines.push('  Aliases · ' + item.aliases.map(alias => config.prefix + alias).join(', '))
+      lines.push('  ' + item.description)
     }
-    lines.push('└───────────')
   }
   return lines.join('\n')
 }

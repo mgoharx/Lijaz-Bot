@@ -102,14 +102,15 @@ const list = [
       if (!url) return reply('Please provide a valid Facebook video link.')
       await react('⬇️')
       try {
-        const { items, source } = await downloadFacebook(url)
+        const { items, source, title } = await downloadFacebook(url)
         let sentCount = 0
         let failCount = 0
         for (let i = 0; i < items.length; i++) {
           const item = items[i]
           const sendPct = Math.round(80 + ((i + 1) / items.length) * 20)
           const label = items.length > 1 ? ` (${i + 1}/${items.length})` : ''
-          const caption = '*BY ' + config.botName.toUpperCase() + '*' + label
+          const titleLine = i === 0 && title ? '📝 *Title:* ' + title + '\n\n' : ''
+          const caption = titleLine + '*BY ' + config.botName.toUpperCase() + '*' + label
           try {
             console.log(`[FB] ${sendPct}% Sending item ${i + 1}/${items.length} (${item.isVideo ? 'VIDEO' : 'PHOTO'}) via WhatsApp...`)
             if (item.isVideo) {
@@ -150,14 +151,15 @@ const list = [
       if (!url) return reply('Please provide a valid Instagram link (post, reel, or video).')
       await react('⬇️')
       try {
-        const { items, source } = await downloadInstagram(url)
+        const { items, source, title } = await downloadInstagram(url)
         let sentCount = 0
         let failCount = 0
         for (let i = 0; i < items.length; i++) {
           const item = items[i]
           const sendPct = Math.round(80 + ((i + 1) / items.length) * 20)
           const label = items.length > 1 ? ` (${i + 1}/${items.length})` : ''
-          const caption = '*BY ' + config.botName.toUpperCase() + '*' + label
+          const titleLine = i === 0 && title ? '📝 *Title:* ' + title + '\n\n' : ''
+          const caption = titleLine + '*BY ' + config.botName.toUpperCase() + '*' + label
           try {
             console.log(`[IG] ${sendPct}% Sending item ${i + 1}/${items.length} (${item.isVideo ? 'VIDEO' : 'PHOTO'}) via WhatsApp...`)
             if (item.isVideo) {

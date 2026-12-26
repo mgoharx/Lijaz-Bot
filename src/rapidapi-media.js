@@ -72,6 +72,35 @@ function summarizePayload(data) {
   return parts.join(' ')
 }
 
+function extractMediaTitle(data, fallback = '') {
+  const candidates = [
+    data?.title,
+    data?.data?.title,
+    data?.contents?.title,
+    data?.videoDetails?.title,
+    data?.data?.videoDetails?.title,
+    data?.metadata?.title,
+    data?.caption?.text,
+    data?.caption,
+    data?.data?.caption?.text,
+    data?.data?.caption,
+    data?.contents?.caption?.text,
+    data?.contents?.caption,
+    data?.edge_media_to_caption?.edges?.[0]?.node?.text,
+    data?.data?.edge_media_to_caption?.edges?.[0]?.node?.text,
+    data?.contents?.edge_media_to_caption?.edges?.[0]?.node?.text,
+    data?.description,
+    data?.data?.description,
+    data?.contents?.description
+  ]
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue
+    const cleaned = raw.replace(/\s+/g, ' ').trim()
+    if (cleaned) return cleaned.slice(0, 140)
+  }
+  return fallback
+}
+
 function getItag(node, url) {
   const raw = Number(node?.itag || 0)
   if (raw > 0) return raw
@@ -378,7 +407,7 @@ export async function downloadYouTubeViaRapidApi(input, log = console.log) {
     throw new Error(`RapidAPI YouTube error: ${errText}`)
   }
 
-  const title = String(data?.title || data?.data?.title || data?.contents?.title || 'YouTube Video').trim()
+  const title = extractMediaTitle(data, 'YouTube Video')
   const preferredPool = [
     ...(Array.isArray(data?.renderableVideos) ? data.renderableVideos : []),
     ...(Array.isArray(data?.data?.renderableVideos) ? data.data.renderableVideos : []),
@@ -511,6 +540,7 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
         log(`[FB] RapidAPI video ready (${(finalBuffer.length / 1024 / 1024).toFixed(2)} MB)`)
         return {
           items: [{ buffer: finalBuffer, isVideo: true, mimetype: contentType.startsWith('video/') ? contentType : 'video/mp4' }],
+          title: extractMediaTitle(data, 'Facebook Video'),
           source: 'rapidapi'
         }
       } catch (err) { lastErr = err }
@@ -527,7 +557,7 @@ export async function downloadFacebookViaRapidApi(url, log = console.log) {
     }
     if (items.length) {
       log(`[FB] RapidAPI photo(s) ready: ${items.length}`)
-      return { items, source: 'rapidapi' }
+      return { items, title: extractMediaTitle(data, 'Facebook Photo'), source: 'rapidapi' }
     }
   }
   const info = summarizePayload(data)
@@ -620,6 +650,7 @@ export async function downloadInstagramViaRapidApi(url, log = console.log) {
         log(`[IG] RapidAPI video ready (${(finalBuffer.length / 1024 / 1024).toFixed(2)} MB)`)
         return {
           items: [{ buffer: finalBuffer, isVideo: true, mimetype: contentType.startsWith('video/') ? contentType : 'video/mp4' }],
+          title: extractMediaTitle(data, 'Instagram Video'),
           source: 'rapidapi'
         }
       } catch (err) { lastErr = err }
@@ -639,7 +670,7 @@ export async function downloadInstagramViaRapidApi(url, log = console.log) {
     }
     if (items.length) {
       log(`[IG] RapidAPI photo(s) ready: ${items.length}`)
-      return { items, source: 'rapidapi' }
+      return { items, title: extractMediaTitle(data, 'Instagram Post'), source: 'rapidapi' }
     }
   }
 
@@ -651,6 +682,7 @@ export async function downloadInstagramViaRapidApi(url, log = console.log) {
         log('[IG] RapidAPI photo(s) ready: 1')
         return {
           items: [{ buffer, isVideo: false, mimetype: contentType.startsWith('image/') ? contentType : 'image/jpeg' }],
+          title: extractMediaTitle(data, 'Instagram Photo'),
           source: 'rapidapi'
         }
       }

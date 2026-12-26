@@ -2,13 +2,13 @@ const label = value => String(value || '').replace(/[\r\n*_~`]/g, '').trim().sli
 
 export function formatChatReply(text, { botName = 'Lijaz Bot', title = 'Reply' } = {}) {
   if (typeof text !== 'string' || !text.trim()) return text
-  // Menu and command directory already have their own Royal Luxury layout.
+  // Menu and command directory already have their own clean header.
   if (text.startsWith('❖ ── ✦ *')) return text
   const heading = label(title).toUpperCase() || 'REPLY'
   return [
     '❖ ── ✦ *' + heading + '* ✦ ── ❖',
-    ...text.replace(/\r\n/g, '\n').split('\n').map(line => line ? '│ ' + line : '│'),
-    '╰──────────'
+    '',
+    ...text.replace(/\r\n/g, '\n').split('\n')
   ].join('\n')
 }
 
