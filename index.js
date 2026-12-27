@@ -351,16 +351,14 @@ async function connect() {
 
           if (botActivated && !bootMessageSent) {
             bootMessageSent = true
-            const bootBody =
-              `✨ *${config.botName} is Online & Ready!*\n\n` +
-              `*Owner :* ${config.ownerName || 'Lijaz'}\n` +
-              `*Status :* 🟢 Connected & Active\n` +
-              `*Commands :* ${new Set(commands.values()).size}\n` +
-              `*Prefix :* ${config.prefix}\n` +
-              `*Anti-Delete :* Active (24/7)\n` +
-              `*Anti-ViewOnce :* Active (24/7)\n` +
-              `Type *${config.prefix}menu* for commands.`
-            const formattedBoot = styleOutgoing(bootBody, { botName: config.botName, title: 'BOT ACTIVE' })
+            const bootText =
+              `❖ ── ✦ 𝐁𝐎𝐓 𝐀𝐂𝐓𝐈𝐕𝐄 ✦ ── ❖\n\n` +
+              `✨ *${config.botName} is successfully connected and Online!*\n\n` +
+              `👑 *Owner:* ${config.ownerName || 'Lijaz'}\n` +
+              `🟢 *Status:* Active\n\n` +
+              `📝 *Description:* This is an advanced WhatsApp bot made by Muhammad Gohar.\n` +
+              `╰━━━━━━━━━━━━┈⊷`
+            const formattedBoot = { text: bootText }
             let styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
             if (!styledBoot?.contextInfo?.forwardedNewsletterMessageInfo) {
               await new Promise(r => setTimeout(r, 2000))
