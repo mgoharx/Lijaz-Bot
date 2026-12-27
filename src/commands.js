@@ -30,10 +30,13 @@ import {
   convertToVoiceNote,
   convertToMp3,
   formatGroupInfo,
-  createModeStore
+  createModeStore,
+  normalizeCallTarget,
+  createCallBlockStore
 } from './general-tools.js'
 
 const modeStore = createModeStore()
+export const callBlockStore = createCallBlockStore()
 
 export function getText(content) {
   return content?.conversation || content?.extendedTextMessage?.text ||
@@ -590,6 +593,80 @@ const list = [
     } catch (err) {
       await react('❌')
       await reply('*Error :* ' + (err?.message || 'Could not reveal view-once media.')).catch(() => {})
+    }
+  } },
+
+  { name: 'call', aliases: ['callblock', 'blockcall', 'unblockcall'], category: 'General', description: 'Auto-decline incoming calls from a number or chat', run: async ({ jid, message, args = [], reply, react = noopReact, config }) => {
+    if (!message?.key?.fromMe) {
+      await react('❌')
+      return reply('*Error :* Only the bot owner can manage call blocking.')
+    }
+    const action = (args[0] || '').toLowerCase()
+    if (action === 'list') {
+      const blocked = callBlockStore.list()
+      if (!blocked.length) {
+        const sent = await reply('*Blocked Calls :* None\n*Usage :* ' + config.prefix + 'call block <number>')
+        await reactAfterReply(react, '✅', sent)
+        return
+      }
+      const mentions = blocked.map(entry => entry.endsWith('@lid') ? entry : `${entry}@s.whatsapp.net`)
+      const lines = blocked.map((entry, idx) => `${idx + 1}. @${entry.split('@')[0]}`)
+      const sent = await reply({
+        text: `*Blocked Calls (${blocked.length}) :*\n` + lines.join('\n'),
+        mentions
+      })
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    if (action !== 'block' && action !== 'unblock') {
+      return reply(
+        '*Usage :*\n' +
+        config.prefix + 'call block <number>\n' +
+        config.prefix + 'call unblock <number>\n' +
+        config.prefix + 'call list\n' +
+        '_Or run in a private chat / reply to someone._'
+      )
+    }
+
+    const rawArg = args.slice(1).join(' ').trim()
+    const ctx = extractContextInfo(message)
+    const quoted = getQuotedTarget(message, jid)
+    const targets = []
+    if (rawArg) {
+      targets.push(rawArg)
+    } else if (ctx?.mentionedJid?.length) {
+      targets.push(ctx.mentionedJid[0])
+    } else if (quoted?.key?.participant || (quoted?.key?.remoteJid && !quoted.key.remoteJid.endsWith('@g.us'))) {
+      targets.push(quoted.key.participant || quoted.key.remoteJid)
+    } else if (jid && !jid.endsWith('@g.us') && jid !== 'status@broadcast') {
+      if (message?.key?.remoteJidAlt) targets.push(message.key.remoteJidAlt)
+      targets.push(jid)
+    }
+
+    const normalized = [...new Set(targets.map(normalizeCallTarget).filter(Boolean))]
+    if (!normalized.length) {
+      await react('❌')
+      return reply('*Error :* Please enter a valid number or use this inside a private chat.\n*Usage :* ' + config.prefix + 'call ' + action + ' <number>')
+    }
+
+    const displayKey = normalized.find(k => !k.endsWith('@lid')) || normalized[0]
+    const displayUser = displayKey.split('@')[0]
+    const mentionJid = displayKey.endsWith('@lid') ? displayKey : `${displayKey}@s.whatsapp.net`
+
+    if (action === 'block') {
+      callBlockStore.block(...normalized)
+      const sent = await reply({
+        text: `*Action :* Call Blocked\n*User :* @${displayUser}\n*Status :* Incoming calls will be auto-declined.`,
+        mentions: [mentionJid]
+      })
+      await reactAfterReply(react, '✅', sent)
+    } else {
+      callBlockStore.unblock(...normalized)
+      const sent = await reply({
+        text: `*Action :* Call Unblocked\n*User :* @${displayUser}\n*Status :* Incoming calls are now allowed.`,
+        mentions: [mentionJid]
+      })
+      await reactAfterReply(react, '✅', sent)
     }
   } },
 

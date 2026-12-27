@@ -356,3 +356,83 @@ export function createModeStore(filePath = DEFAULT_MODE_FILE) {
     }
   }
 }
+
+const DEFAULT_CALL_BLOCK_FILE = fileURLToPath(new URL('../call-block.json', import.meta.url))
+
+export function normalizeCallTarget(raw) {
+  if (!raw) return ''
+  const str = String(raw).trim()
+  if (str.endsWith('@lid')) {
+    const user = str.split('@')[0].split(':')[0].replace(/\D/g, '')
+    return user ? `${user}@lid` : ''
+  }
+  const userPart = str.includes('@') ? str.split('@')[0].split(':')[0] : str
+  const digits = userPart.replace(/\D/g, '')
+  if (digits.length < 7 || digits.length > 15) return ''
+  return digits
+}
+
+export function createCallBlockStore(filePath = DEFAULT_CALL_BLOCK_FILE) {
+  function load() {
+    try {
+      if (!existsSync(filePath)) return []
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+      return Array.isArray(parsed) ? parsed.filter(item => typeof item === 'string' && item.trim()) : []
+    } catch {
+      return []
+    }
+  }
+
+  function save(list) {
+    writeFileSync(filePath, JSON.stringify([...new Set(list)], null, 2), 'utf8')
+  }
+
+  function addTargets(targets = []) {
+    const list = load()
+    const set = new Set(list)
+    let added = false
+    for (const raw of targets) {
+      const key = normalizeCallTarget(raw)
+      if (key && !set.has(key)) {
+        set.add(key)
+        added = true
+      }
+    }
+    if (added) save([...set])
+    return added
+  }
+
+  function removeTargets(targets = []) {
+    const list = load()
+    const toRemove = new Set(targets.map(normalizeCallTarget).filter(Boolean))
+    const next = list.filter(item => !toRemove.has(item))
+    const removed = next.length !== list.length
+    if (removed) save(next)
+    return removed
+  }
+
+  function isBlocked(callOrJid) {
+    const list = load()
+    if (!list.length) return false
+    const blocked = new Set(list)
+    const candidates = typeof callOrJid === 'string'
+      ? [callOrJid]
+      : [callOrJid?.from, callOrJid?.callerPn, callOrJid?.callCreatorAlt, callOrJid?.chatId]
+    for (const raw of candidates) {
+      const key = normalizeCallTarget(raw)
+      if (key && blocked.has(key)) return true
+      if (typeof raw === 'string' && raw.endsWith('@lid')) {
+        const digits = raw.split('@')[0].split(':')[0].replace(/\D/g, '')
+        if (digits && blocked.has(digits)) return true
+      }
+    }
+    return false
+  }
+
+  return {
+    list: () => load(),
+    block: (...targets) => addTargets(targets),
+    unblock: (...targets) => removeTargets(targets),
+    isBlocked
+  }
+}
