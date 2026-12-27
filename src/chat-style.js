@@ -1,16 +1,16 @@
-const label = value => String(value || '').replace(/[\r\n*_~`]/g, '').trim().slice(0, 48)
+const label = value => String(value || '').replace(/[\r\n*_~`]/g, '').trim().slice(0, 32)
 
 export function formatChatReply(text, { botName = 'Lijaz Bot', title = 'Reply' } = {}) {
   if (typeof text !== 'string' || !text.trim()) return text
   // Menu and command directory already have their own Kosem-style header.
-  if (text.startsWith('❖ ── ✦ ') || text.startsWith('❖ ─ ✦ ') || text.startsWith('❖ ━━━━ ✦ ')) return text
+  if (text.startsWith('❖ ── ✦ ') || text.startsWith('❖ ─ ✦ ') || text.startsWith('❖ ━━ ✦ ')) return text
   const heading = label(title).toUpperCase() || 'REPLY'
   return [
-    '❖ ━━━━ ✦ *' + heading + '* ✦ ━━━━ ❖',
+    '❖ ── ✦ *' + heading + '* ✦ ── ❖',
     '',
     text.replace(/\r\n/g, '\n').trim(),
     '',
-    '╰━━━━━━━━━━━━━━━┈⊷'
+    '╰━━━━━━━━━━━━┈⊷'
   ].join('\n')
 }
 

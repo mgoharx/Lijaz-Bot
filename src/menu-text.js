@@ -1,4 +1,4 @@
-const cleanName = value => String(value || 'Friend').replace(/[\r\n*_~`]/g, '').trim().slice(0, 30) || 'Friend'
+const cleanName = value => String(value || 'Friend').replace(/[\r\n*_~`]/g, '').trim().slice(0, 28) || 'Friend'
 const CATEGORY_ORDER = ['Bot System', 'General', 'Utility', 'Media', 'About']
 const CATEGORY_ICONS = {
   'Bot System': '🤖',
@@ -34,16 +34,16 @@ export function formatMenu(config, commands, { name, category } = {}) {
     '',
     '👋🏻 *Hello:* ' + cleanName(name),
     '👑 *Owner:* ' + cleanName(config.ownerName),
-    '🤖 *Total Commands:* ' + total,
-    '✦ *Prefix:* ' + config.prefix + '  ·  Cmds : ' + total,
-    '╰━━━━━━━━━━━━━━━━┈⊷'
+    '🤖 *Commands:* ' + total,
+    '⚡ *Prefix:* ' + config.prefix,
+    '╰━━━━━━━━━━━━┈⊷'
   ]
   const visible = selected ? [selected] : sortCategories(groups)
   for (const [key, items] of visible) {
     const icon = CATEGORY_ICONS[key] ? CATEGORY_ICONS[key] + ' ' : ''
     lines.push('', '┌──『 *' + icon + key + '* 』')
     for (const item of items) lines.push('│ ⟐ ' + config.prefix + item)
-    lines.push('└──────────────┈⊷')
+    lines.push('└──────────┈⊷')
   }
   lines.push('', '> Powered by ' + bot)
   return lines.join('\n')
@@ -60,19 +60,19 @@ export function formatCommandList(config, commands) {
     '❖ ─ ✦ *COMMANDS* ✦ ─ ❖',
     '',
     '🤖 *Bot:* ' + bot,
-    '👑 *Developer:* ' + cleanName(config.ownerName),
+    '👑 *Owner:* ' + cleanName(config.ownerName),
     '⚡ *Prefix:* [ ' + config.prefix + ' ]',
-    '╰━━━━━━━━━━━━━━┈⊷'
+    '╰━━━━━━━━━━━━┈⊷'
   ]
   for (const [category, items] of sortCategories(groups)) {
     const icon = CATEGORY_ICONS[category] ? CATEGORY_ICONS[category] + ' ' : ''
     lines.push('', '┌──『 *' + icon + category + '* 』')
     for (const item of items) {
-      const aliasesText = item.aliases?.length ? ' _(' + item.aliases.join(', ') + ')_' : ''
+      const aliasesText = item.aliases?.length ? ' _(' + item.aliases.slice(0, 3).join(', ') + ')_' : ''
       lines.push('│ ⟐ *' + config.prefix + item.name + '*' + aliasesText)
-      lines.push('│   ↳ ' + item.description)
+      lines.push('│ ↳ ' + item.description)
     }
-    lines.push('└───────────┈⊷')
+    lines.push('└──────────┈⊷')
   }
   lines.push('', '> Powered by ' + bot)
   return lines.join('\n')

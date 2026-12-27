@@ -300,13 +300,16 @@ const list = [
       const contactMessage = await reply(contact)
       if (contactMessage?.key) await react('👑', contactMessage.key)
     }
-    const infoMessage = await reply([
-      'Bot: ' + config.botName,
-      'Owner: ' + config.ownerName,
-      'Role: ' + (config.ownerRole || 'Owner'),
-      'Prefix: ' + config.prefix,
-      'Description: A WhatsApp bot with system and media download commands.'
-    ].join('\n'))
+    const infoText = [
+      '❖ ── ✦ *OWNER INFO* ✦ ── ❖',
+      '',
+      '👑 *Name:* ' + (config.ownerName || 'Owner'),
+      '🛡️ *Role:* ' + (config.ownerRole || 'Developer'),
+      '📱 *Action:* Tap the contact card above to send a direct message.',
+      '',
+      '╰━━━━━━━━━━━━┈⊷'
+    ].join('\n')
+    const infoMessage = await reply(infoText)
     if (infoMessage?.key) await react('ℹ️', infoMessage.key)
   } },
 
@@ -355,12 +358,16 @@ const list = [
       if (!res.ok) throw new Error('Failed to fetch profile picture.')
       const buffer = Buffer.from(await res.arrayBuffer())
       const isGroup = target.endsWith('@g.us')
-      const user = target.split('@')[0].split(':')[0]
-      const isLid = target.endsWith('@lid')
+      const key = message?.key || {}
+      const altJid = key.participantAlt || (!isGroup ? key.remoteJidAlt : '') || ''
+      const mentionJid = (!isGroup && target.endsWith('@lid') && altJid && altJid.endsWith('@s.whatsapp.net'))
+        ? altJid
+        : target
+      const user = mentionJid.split('@')[0].split(':')[0]
       const caption = isGroup
         ? '*Target :* Group Icon'
-        : `*User :* ${isLid ? user : '@' + user}`
-      const sent = await deliver({ image: buffer, caption, mentions: !isGroup && !isLid ? [target] : undefined })
+        : `*User :* @${user}`
+      const sent = await deliver({ image: buffer, caption, mentions: !isGroup ? [mentionJid] : undefined })
       if (!isInbox) await reactAfterReply(react, '🖼️', sent)
     } catch {
       await deliver('*Status :* Profile picture not found.\n*Reason :* It may be hidden, deleted, or not set.')
