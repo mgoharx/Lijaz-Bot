@@ -436,3 +436,250 @@ export function createCallBlockStore(filePath = DEFAULT_CALL_BLOCK_FILE) {
     isBlocked
   }
 }
+
+export async function muteVideoBuffer(buffer, inputExt = '.mp4') {
+  return withTempFiles([inputExt, '.mp4'], async ([inPath, outPath]) => {
+    await writeFile(inPath, buffer)
+    await runFfmpeg([
+      '-y', '-i', inPath,
+      '-c:v', 'copy',
+      '-an',
+      '-movflags', '+faststart',
+      outPath
+    ], 90_000)
+    return readFile(outPath)
+  })
+}
+
+export async function imagesToPdfBuffer(imageBuffers = []) {
+  if (!Array.isArray(imageBuffers) || !imageBuffers.length) {
+    throw new Error('No images provided for PDF conversion.')
+  }
+  const pages = []
+  for (const raw of imageBuffers) {
+    const img = sharp(raw).rotate()
+    const meta = await img.metadata()
+    const maxSide = 1600
+    const resized = (meta.width > maxSide || meta.height > maxSide)
+      ? img.resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true })
+      : img
+    const { data, info } = await resized.jpeg({ quality: 88, mozjpeg: false }).toBuffer({ resolveWithObject: true })
+    pages.push({ data, width: info.width, height: info.height })
+  }
+
+  // Pure Node.js PDF 1.4 writer with embedded JPEG streams (/DCTDecode).
+  const chunks = []
+  let byteLength = 0
+  const offsets = [0]
+
+  const pushStr = (str) => {
+    const buf = Buffer.from(str, 'ascii')
+    chunks.push(buf)
+    byteLength += buf.length
+  }
+  const pushBuf = (buf) => {
+    chunks.push(buf)
+    byteLength += buf.length
+  }
+  const startObj = (num) => {
+    offsets[num] = byteLength
+    pushStr(`${num} 0 obj\n`)
+  }
+  const endObj = () => pushStr('\nendobj\n')
+
+  pushStr('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n')
+
+  // Object 1: Catalog, Object 2: Pages
+  // Each page uses 3 objects: Page, Content, Image XObject
+  const pageObjIds = []
+  let nextObjId = 3
+  for (const page of pages) {
+    page.pageId = nextObjId++
+    page.contentId = nextObjId++
+    page.imageId = nextObjId++
+    pageObjIds.push(page.pageId)
+  }
+
+  startObj(1)
+  pushStr('<< /Type /Catalog /Pages 2 0 R >>')
+  endObj()
+
+  startObj(2)
+  pushStr(`<< /Type /Pages /Kids [${pageObjIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageObjIds.length} >>`)
+  endObj()
+
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i]
+    const imgName = `/Im${i + 1}`
+    const contentStream = `q\n${p.width} 0 0 ${p.height} 0 0 cm\n${imgName} Do\nQ\n`
+
+    startObj(p.pageId)
+    pushStr(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${p.width} ${p.height}] ` +
+      `/Resources << /XObject << ${imgName} ${p.imageId} 0 R >> >> /Contents ${p.contentId} 0 R >>`
+    )
+    endObj()
+
+    startObj(p.contentId)
+    pushStr(`<< /Length ${Buffer.byteLength(contentStream, 'ascii')} >>\nstream\n${contentStream}endstream`)
+    endObj()
+
+    startObj(p.imageId)
+    pushStr(
+      `<< /Type /XObject /Subtype /Image /Width ${p.width} /Height ${p.height} ` +
+      `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.data.length} >>\nstream\n`
+    )
+    pushBuf(p.data)
+    pushStr('\nendstream')
+    endObj()
+  }
+
+  const xrefOffset = byteLength
+  const totalObjects = nextObjId
+  pushStr(`xref\n0 ${totalObjects}\n`)
+  pushStr('0000000000 65535 f \n')
+  for (let i = 1; i < totalObjects; i++) {
+    const off = String(offsets[i] || 0).padStart(10, '0')
+    pushStr(`${off} 00000 n \n`)
+  }
+  pushStr(`trailer\n<< /Size ${totalObjects} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`)
+
+  return Buffer.concat(chunks)
+}
+
+const DEFAULT_ANTI_EDIT_FILE = fileURLToPath(new URL('../anti-edit-settings.json', import.meta.url))
+
+export function createAntiEditStore(filePath = DEFAULT_ANTI_EDIT_FILE) {
+  function load() {
+    try {
+      if (!existsSync(filePath)) return { enabled: false }
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+      return { enabled: Boolean(parsed?.enabled) }
+    } catch {
+      return { enabled: false }
+    }
+  }
+  function save(data) {
+    writeFileSync(filePath, JSON.stringify({ enabled: Boolean(data?.enabled) }, null, 2), 'utf8')
+  }
+  return {
+    isEnabled: () => load().enabled,
+    setEnabled(val) {
+      const enabled = Boolean(val)
+      save({ enabled })
+      return enabled
+    }
+  }
+}
+
+export function parseScheduleTime(input, nowMs = Date.now(), timezone = 'Asia/Karachi') {
+  const str = String(input || '').trim().toLowerCase()
+  const rel = str.match(/^(\d+)([smhd])$/)
+  if (rel) {
+    const amount = Number.parseInt(rel[1], 10)
+    const unit = rel[2]
+    if (amount <= 0) return null
+    const mult = unit === 's' ? 1000 : unit === 'm' ? 60_000 : unit === 'h' ? 3_600_000 : 86_400_000
+    const delayMs = amount * mult
+    if (delayMs > 30 * 86_400_000) return null
+    return { runAt: nowMs + delayMs, delayMs }
+  }
+  const clock = str.match(/^([01]?\d|2[0-3]):([0-5]\d)$/)
+  if (clock) {
+    const targetH = Number.parseInt(clock[1], 10)
+    const targetM = Number.parseInt(clock[2], 10)
+    const fmt = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone || 'Asia/Karachi',
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    })
+    const parts = Object.fromEntries(fmt.formatToParts(new Date(nowMs)).map(p => [p.type, p.value]))
+    const curSec = (Number(parts.hour) % 24) * 3600 + Number(parts.minute) * 60 + Number(parts.second)
+    const tgtSec = targetH * 3600 + targetM * 60
+    let diffSec = tgtSec - curSec
+    if (diffSec <= 0) diffSec += 86_400
+    const delayMs = diffSec * 1000
+    return { runAt: nowMs + delayMs, delayMs }
+  }
+  return null
+}
+
+const DEFAULT_SCHEDULE_FILE = fileURLToPath(new URL('../scheduled-messages.json', import.meta.url))
+
+export function createScheduleManager({ filePath = DEFAULT_SCHEDULE_FILE, now = Date.now, onError = () => {} } = {}) {
+  const timers = new Map()
+  let sender = null
+
+  function load() {
+    try {
+      if (!existsSync(filePath)) return []
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+      return Array.isArray(parsed) ? parsed.filter(item => item && item.id && item.targetJid && item.text && item.runAt) : []
+    } catch {
+      return []
+    }
+  }
+
+  function save(list) {
+    writeFileSync(filePath, JSON.stringify(list, null, 2), 'utf8')
+  }
+
+  function clearTimer(id) {
+    const t = timers.get(id)
+    if (t) {
+      clearTimeout(t)
+      timers.delete(id)
+    }
+  }
+
+  function arm(item) {
+    clearTimer(item.id)
+    if (!sender) return
+    const delay = Math.max(0, Math.min(item.runAt - now(), 2_147_483_000))
+    const timer = setTimeout(async () => {
+      timers.delete(item.id)
+      const list = load()
+      const idx = list.findIndex(x => x.id === item.id)
+      if (idx === -1) return
+      const [due] = list.splice(idx, 1)
+      save(list)
+      try {
+        await sender(due.targetJid, due.text)
+      } catch (err) {
+        onError(err)
+      }
+    }, delay)
+    if (typeof timer.unref === 'function') timer.unref()
+    timers.set(item.id, timer)
+  }
+
+  return {
+    setSender(fn) {
+      sender = fn
+    },
+    armAll() {
+      for (const item of load()) arm(item)
+    },
+    schedule({ targetJid, text, runAt }) {
+      const list = load()
+      const id = String(list.length ? Math.max(...list.map(x => Number(x.id) || 0)) + 1 : 1)
+      const entry = { id, targetJid, text: String(text), runAt, createdAt: now() }
+      list.push(entry)
+      save(list)
+      arm(entry)
+      return entry
+    },
+    cancel(id) {
+      const targetId = String(id || '').trim()
+      const list = load()
+      const next = list.filter(item => item.id !== targetId)
+      if (next.length === list.length) return false
+      clearTimer(targetId)
+      save(next)
+      return true
+    },
+    list: () => load()
+  }
+}

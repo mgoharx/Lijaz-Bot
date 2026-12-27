@@ -213,6 +213,25 @@ function isIgnorableJid(jid) {
   return jid.endsWith('@broadcast') || jid.endsWith('@newsletter')
 }
 
+export function extractEditTarget(message) {
+  const raw = message?.message
+  if (!raw) return null
+  const proto =
+    raw.editedMessage?.message?.protocolMessage ||
+    (raw.protocolMessage?.type === 14 || raw.protocolMessage?.type === 'MESSAGE_EDIT' ? raw.protocolMessage : null) ||
+    raw.ephemeralMessage?.message?.editedMessage?.message?.protocolMessage
+  if (!proto || !proto.key?.id || !proto.editedMessage) return null
+  const isEditType = proto.type === 14 || proto.type === 'MESSAGE_EDIT' || proto.type === undefined
+  if (!isEditType) return null
+  return {
+    remoteJid: proto.key.remoteJid || message.key?.remoteJid,
+    id: proto.key.id,
+    participant: proto.key.participant || message.key?.participant,
+    fromMe: Boolean(proto.key.fromMe ?? message.key?.fromMe),
+    editedMessage: proto.editedMessage
+  }
+}
+
 export function createAntiDelete({
   startedAt = Date.now(),
   timezone = 'Asia/Karachi',
@@ -220,6 +239,7 @@ export function createAntiDelete({
   downloadMedia,
   downloadContent = downloadContentFromMessage,
   isBotMessage = () => false,
+  isAntiEditEnabled = () => false,
   sendToSelf = (sock, jid, content) => sock.sendMessage(jid, content),
   now = Date.now,
   ttlMs = DEFAULT_TTL_MS,
@@ -232,6 +252,7 @@ export function createAntiDelete({
   const byId = new Map()
   const handled = new Set()
   const handledViewOnce = new Set()
+  const handledEdits = new Set()
   const mediaCache = new Map()
   const groupNames = new Map()
   let mediaCacheBytes = 0
@@ -275,6 +296,9 @@ export function createAntiDelete({
     }
     while (handledViewOnce.size > maxHandled) {
       handledViewOnce.delete(handledViewOnce.values().next().value)
+    }
+    while (handledEdits.size > maxHandled) {
+      handledEdits.delete(handledEdits.values().next().value)
     }
   }
 
@@ -551,10 +575,69 @@ export function createAntiDelete({
     return true
   }
 
+  async function handleEdit(sock, message) {
+    const edit = extractEditTarget(message)
+    if (!edit || !edit.remoteJid || !edit.id) return false
+    if (edit.fromMe || message.key?.fromMe) return false
+    if (edit.remoteJid === 'status@broadcast' || isIgnorableJid(edit.remoteJid)) return false
+
+    const newContent = unwrapFullMessage(edit.editedMessage)
+    const newInfo = describeMessage(newContent, false)
+    const newText = newInfo.text || ''
+    const dedupeKey = `${makeKey(edit.remoteJid, edit.id)}::${newText}`
+
+    const found = lookup(edit)
+    const oldContent = found ? unwrapFullMessage(found.entry.message.message) : null
+    const oldInfo = oldContent ? describeMessage(oldContent, false) : null
+    const oldText = oldInfo?.text || ''
+
+    // Update cached entry to newest edited text so future edits diff properly.
+    if (found) {
+      found.entry.message = { ...found.entry.message, message: edit.editedMessage }
+    }
+
+    if (!isAntiEditEnabled()) return false
+    if (handledEdits.has(dedupeKey)) return false
+    if (!oldText && !newText) return false
+    if (oldText && oldText === newText) return false
+
+    const myJid = getOwnJid(sock)
+    if (!myJid) return false
+
+    handledEdits.add(dedupeKey)
+    prune()
+
+    const senderMsg = found?.entry.message || message
+    const sender = resolveSender(senderMsg)
+    const chatName = await getChatName(sock, edit.remoteJid)
+    const time = formatTime(toTimestampMs(message.messageTimestamp) || now(), timezone)
+    const pushName = senderMsg.pushName && sender.label !== senderMsg.pushName ? senderMsg.pushName : ''
+    const mentions = sender.mention ? [sender.mention] : undefined
+
+    const lines = [
+      '❖ ── ✦ 𝐀𝐍𝐓𝐈 𝐄𝐃𝐈𝐓 ✦ ── ❖',
+      '',
+      `👤 *Sender :* ${sender.label}`,
+      ...(pushName ? [`🏷️ *Name :* ${pushName}`] : []),
+      `📍 *Chat :* ${chatName}`,
+      `🕰️ *Time :* ${time}`,
+      '',
+      '❖ ── ✦ 𝐎𝐋𝐃 𝐌𝐒𝐆 ✦ ── ❖',
+      `💬 ${oldText || '[Not cached]'}`,
+      '',
+      '❖ ── ✦ 𝐍𝐄𝐖 𝐌𝐒𝐆 ✦ ── ❖',
+      `💬 ${newText || '[Empty]'}`
+    ]
+    await sendToSelf(sock, myJid, { text: lines.join('\n'), mentions }, 'antiedit')
+    return true
+  }
+
   async function handleUpsert(sock, message) {
     if (!message?.key?.id || isBotMessage(message.key.id)) return false
     const revoke = extractRevokeTarget(message)
     if (revoke) return recover(sock, revoke)
+    const edit = extractEditTarget(message)
+    if (edit) return handleEdit(sock, message)
     record(sock, message)
     if (hasViewOnceWrapper(message.message)) {
       return handleViewOnce(sock, message)

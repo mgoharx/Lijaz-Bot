@@ -32,7 +32,12 @@ import {
   formatGroupInfo,
   createModeStore,
   normalizeCallTarget,
-  createCallBlockStore
+  createCallBlockStore,
+  muteVideoBuffer,
+  imagesToPdfBuffer,
+  createAntiEditStore,
+  parseScheduleTime,
+  createScheduleManager
 } from './general-tools.js'
 import {
   createGroupGuardStore,
@@ -43,6 +48,9 @@ import {
 const modeStore = createModeStore()
 export const callBlockStore = createCallBlockStore()
 export const groupGuardStore = createGroupGuardStore()
+export const antiEditStore = createAntiEditStore()
+export const scheduleManager = createScheduleManager()
+const pdfQueues = new Map()
 
 async function canManageGroup(sock, jid, message) {
   if (message?.key?.fromMe) return true
@@ -755,6 +763,112 @@ const list = [
     }
   } },
 
+  { name: 'antieditmsg', aliases: ['antiedit', 'aem'], category: 'General', description: 'Toggle edited message alerts to your inbox (default off)', run: async ({ message, args = [], reply, react = noopReact, config }) => {
+    if (!message?.key?.fromMe) {
+      await react('❌')
+      return reply('*Error :* Only the bot owner can change Anti-Edit settings.')
+    }
+    const sub = (args[0] || '').toLowerCase()
+    const current = antiEditStore.isEnabled()
+    const usage = `*Usage :*\n${config.prefix}antieditmsg on\n${config.prefix}antieditmsg off`
+    if (!sub || sub === 'status') {
+      return reply(`*Setting :* Anti-Edit Message\n*Status :* ${current ? 'ON' : 'OFF'}\n\n${usage}`)
+    }
+    if (sub === 'on' || sub === 'enable') {
+      antiEditStore.setEnabled(true)
+      const sent = await reply('*Setting :* Anti-Edit Message\n*Status :* ON\n*Info :* Edited messages (old + new) will be sent to your inbox.')
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    if (sub === 'off' || sub === 'disable') {
+      antiEditStore.setEnabled(false)
+      const sent = await reply('*Setting :* Anti-Edit Message\n*Status :* OFF')
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    await react('❌')
+    return reply(`*Error :* Unknown option.\n\n${usage}`)
+  } },
+
+  { name: 'schedulemsg', aliases: ['schedule', 'smsg', 'later'], category: 'General', description: 'Schedule a message to be sent later (time or HH:MM)', run: async ({ jid, message, args = [], reply, react = noopReact, config }) => {
+    if (!message?.key?.fromMe) {
+      await react('❌')
+      return reply('*Error :* Only the bot owner can schedule messages.')
+    }
+    const first = (args[0] || '').toLowerCase()
+    const usage =
+      '*Usage :*\n' +
+      `${config.prefix}schedulemsg <time> <message>\n` +
+      `${config.prefix}schedulemsg <number> <time> <message>\n` +
+      `${config.prefix}schedulemsg list\n` +
+      `${config.prefix}schedulemsg cancel <id>\n` +
+      '_Time examples: 30s, 10m, 2h, 1d, 23:30_'
+
+    if (first === 'list') {
+      const items = scheduleManager.list()
+      if (!items.length) {
+        const sent = await reply('*Scheduled Messages :* None\n\n' + usage)
+        await reactAfterReply(react, '✅', sent)
+        return
+      }
+      const tz = config.timezone || 'Asia/Karachi'
+      const lines = items.map(item => {
+        const when = new Date(item.runAt).toLocaleString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric', hour12: true })
+        const preview = item.text.length > 40 ? item.text.slice(0, 40) + '...' : item.text
+        return `*#${item.id}* | ${when}\n↳ To: ${item.targetJid.split('@')[0]}\n↳ ${preview}`
+      })
+      const sent = await reply(`*Scheduled Messages (${items.length}) :*\n\n` + lines.join('\n\n'))
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    if (first === 'cancel' || first === 'del' || first === 'delete') {
+      const id = args[1]
+      if (!id) return reply(`*Usage :* ${config.prefix}schedulemsg cancel <id>`)
+      const ok = scheduleManager.cancel(id)
+      const sent = await reply(ok ? `*Action :* Cancelled scheduled message #${id}` : `*Error :* Scheduled message #${id} not found.`)
+      await reactAfterReply(react, ok ? '✅' : '❌', sent)
+      return
+    }
+
+    if (args.length < 2) {
+      return reply(usage)
+    }
+
+    const tz = config.timezone || 'Asia/Karachi'
+    let targetJid = jid
+    let parsedTime = parseScheduleTime(args[0], Date.now(), tz)
+    let textStartIdx = 1
+
+    if (!parsedTime) {
+      const maybeTarget = normalizeTargetJid(args[0])
+      const secondTime = maybeTarget ? parseScheduleTime(args[1], Date.now(), tz) : null
+      if (!maybeTarget || !secondTime || args.length < 3) {
+        await react('❌')
+        return reply(`*Error :* Invalid time or format.\n\n${usage}`)
+      }
+      targetJid = maybeTarget
+      parsedTime = secondTime
+      textStartIdx = 2
+    }
+
+    const msgText = args.slice(textStartIdx).join(' ').trim()
+    if (!msgText) {
+      await react('❌')
+      return reply(`*Error :* Please enter a message.\n\n${usage}`)
+    }
+
+    const entry = scheduleManager.schedule({ targetJid, text: msgText, runAt: parsedTime.runAt })
+    const when = new Date(entry.runAt).toLocaleString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', second: '2-digit', month: 'short', day: 'numeric', hour12: true })
+    const sent = await reply(
+      `*Action :* Message Scheduled\n` +
+      `*ID :* #${entry.id}\n` +
+      `*To :* ${targetJid === jid ? 'This Chat' : '@' + targetJid.split('@')[0]}\n` +
+      `*Time :* ${when}\n` +
+      `*Message :* ${msgText}`
+    )
+    await reactAfterReply(react, '✅', sent)
+  } },
+
   // ---------- Group Commands ----------
   makeGroupRuleCommand({
     name: 'antistatusmention',
@@ -886,6 +1000,109 @@ const list = [
     } catch (err) {
       await react('❌')
       await reply('*Error :* ' + (err?.message || 'Could not convert video to MP3.'))
+    }
+  } },
+
+  { name: 'mutevideo', aliases: ['mutevid', 'removeaudio', 'noaudio'], category: 'Utility', description: 'Remove audio from a video and return silent MP4', run: async ({ sock, jid, message, reply, react = noopReact, downloadMediaMessage, logger, config }) => {
+    const target = getMediaTarget(message, jid)
+    const c = target.content
+    const isVideo = Boolean(c.videoMessage || c.ptvMessage || c.documentMessage?.mimetype?.startsWith('video/'))
+    if (!isVideo) {
+      return reply('*Error :* Please send or reply to a video.\n*Usage :* ' + config.prefix + 'mutevideo')
+    }
+    await react('⏳')
+    try {
+      const buffer = await downloadMediaMessage(target, 'buffer', {}, { logger, reuploadRequest: sock?.updateMediaMessage })
+      if (!buffer?.length) throw new Error('Could not download video.')
+      if (buffer.length > MAX_CONVERTER_INPUT_BYTES) throw new Error('File exceeds 50 MB limit.')
+      const muted = await muteVideoBuffer(buffer, '.mp4')
+      const sent = await reply({ video: muted, mimetype: 'video/mp4', caption: '*Status :* Audio Removed (Silent Video)' })
+      await reactAfterReply(react, '✅', sent)
+    } catch (err) {
+      await react('❌')
+      await reply('*Error :* ' + (err?.message || 'Could not mute video.'))
+    }
+  } },
+
+  { name: 'extractaudio', aliases: ['vid2vc', 'videotovoice', 'extaudio'], category: 'Utility', description: 'Convert a video into a WhatsApp voice note (PTT)', run: async ({ sock, jid, message, reply, react = noopReact, downloadMediaMessage, logger, config }) => {
+    const target = getMediaTarget(message, jid)
+    const c = target.content
+    const isVideo = Boolean(c.videoMessage || c.ptvMessage || c.documentMessage?.mimetype?.startsWith('video/'))
+    if (!isVideo) {
+      return reply('*Error :* Please send or reply to a video.\n*Usage :* ' + config.prefix + 'extractaudio')
+    }
+    await react('⏳')
+    try {
+      const buffer = await downloadMediaMessage(target, 'buffer', {}, { logger, reuploadRequest: sock?.updateMediaMessage })
+      if (!buffer?.length) throw new Error('Could not download video.')
+      if (buffer.length > MAX_CONVERTER_INPUT_BYTES) throw new Error('File exceeds 50 MB limit.')
+      const ogg = await convertToVoiceNote(buffer, '.mp4')
+      await reply({ audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true })
+      await react('✅')
+    } catch (err) {
+      await react('❌')
+      await reply('*Error :* ' + (err?.message || 'Could not extract voice note from video.'))
+    }
+  } },
+
+  { name: 'img2pdf', aliases: ['topdf', 'imagetopdf'], category: 'Utility', description: 'Convert photo(s) to a PDF document (single or add/make)', run: async ({ sock, jid, message, args = [], reply, react = noopReact, downloadMediaMessage, logger, config }) => {
+    const sub = (args[0] || '').toLowerCase()
+    const usage =
+      '*Usage :*\n' +
+      `${config.prefix}img2pdf _(reply to 1 photo)_\n` +
+      `${config.prefix}img2pdf add _(queue multiple photos)_\n` +
+      `${config.prefix}img2pdf make _(build PDF from queue)_\n` +
+      `${config.prefix}img2pdf clear`
+
+    if (sub === 'clear' || sub === 'reset') {
+      pdfQueues.delete(jid)
+      const sent = await reply('*Action :* PDF photo queue cleared.')
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    if (sub === 'make' || sub === 'done' || sub === 'build') {
+      const queued = pdfQueues.get(jid) || []
+      if (!queued.length) {
+        return reply(`*Error :* No photos in queue.\n\n${usage}`)
+      }
+      await react('⏳')
+      try {
+        const pdf = await imagesToPdfBuffer(queued)
+        pdfQueues.delete(jid)
+        const sent = await reply({ document: pdf, mimetype: 'application/pdf', fileName: `images-${Date.now()}.pdf`, caption: `*Pages :* ${queued.length}` })
+        await reactAfterReply(react, '✅', sent)
+      } catch (err) {
+        await react('❌')
+        await reply('*Error :* ' + (err?.message || 'Could not create PDF.'))
+      }
+      return
+    }
+
+    const target = getMediaTarget(message, jid)
+    const c = target.content
+    const isImage = Boolean(c.imageMessage || c.documentMessage?.mimetype?.startsWith('image/'))
+    if (!isImage) {
+      return reply(`*Error :* Please send or reply to a photo.\n\n${usage}`)
+    }
+    await react('⏳')
+    try {
+      const buffer = await downloadMediaMessage(target, 'buffer', {}, { logger, reuploadRequest: sock?.updateMediaMessage })
+      if (!buffer?.length) throw new Error('Could not download photo.')
+      if (sub === 'add') {
+        const list = pdfQueues.get(jid) || []
+        if (list.length >= 25) throw new Error('Maximum 25 photos per PDF queue.')
+        list.push(buffer)
+        pdfQueues.set(jid, list)
+        const sent = await reply(`*Action :* Photo Added to PDF Queue\n*Total :* ${list.length}\nUse *${config.prefix}img2pdf make* when ready.`)
+        await reactAfterReply(react, '✅', sent)
+        return
+      }
+      const pdf = await imagesToPdfBuffer([buffer])
+      const sent = await reply({ document: pdf, mimetype: 'application/pdf', fileName: `image-${Date.now()}.pdf`, caption: '*Pages :* 1' })
+      await reactAfterReply(react, '✅', sent)
+    } catch (err) {
+      await react('❌')
+      await reply('*Error :* ' + (err?.message || 'Could not convert photo to PDF.'))
     }
   } },
 
