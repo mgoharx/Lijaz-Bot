@@ -10,7 +10,7 @@ export const GUARD_RULES = [
   'antilink',
   'antisticker',
   'antivideo',
-  'antichannelspost'
+  'antichannel'
 ]
 
 export const RULE_LABELS = {
@@ -18,7 +18,7 @@ export const RULE_LABELS = {
   antilink: 'Link',
   antisticker: 'Sticker',
   antivideo: 'Video',
-  antichannelspost: 'Channel Post'
+  antichannel: 'Channel'
 }
 
 const DEFAULT_RULE = {
@@ -219,7 +219,7 @@ export function detectGroupViolations(rawMessage, unwrappedContent) {
 
   // 5. Forwarded WhatsApp Channel Post (View channel)
   if (ctx?.forwardedNewsletterMessageInfo?.newsletterJid) {
-    hits.push('antichannelspost')
+    hits.push('antichannel')
   }
 
   return hits

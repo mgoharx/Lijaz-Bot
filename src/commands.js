@@ -891,9 +891,9 @@ const list = [
     description: 'Block videos in group (delete/kick/warn)'
   }),
   makeGroupRuleCommand({
-    name: 'antichannelspost',
-    aliases: ['antichannelpost', 'antichannel', 'acp'],
-    description: 'Block forwarded channel posts (delete/kick/warn)'
+    name: 'antichannel',
+    aliases: ['antichannelspost', 'antichannelpost', 'acp'],
+    description: 'Block channel posts (delete/kick/warn)'
   }),
 
   { name: 'resetwarn', aliases: ['clearwarn', 'rw'], category: 'Group', description: 'Reset warnings for a group member or all members', run: async ({ sock, jid, message, args = [], reply, react = noopReact, config }) => {
