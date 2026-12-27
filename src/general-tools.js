@@ -683,3 +683,28 @@ export function createScheduleManager({ filePath = DEFAULT_SCHEDULE_FILE, now = 
     list: () => load()
   }
 }
+
+const DEFAULT_BOT_MODE_FILE = fileURLToPath(new URL('../bot-mode.json', import.meta.url))
+
+export function createBotModeStore(filePath = DEFAULT_BOT_MODE_FILE) {
+  function load() {
+    try {
+      if (!existsSync(filePath)) return { mode: 'private' }
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+      return { mode: parsed?.mode === 'public' ? 'public' : 'private' }
+    } catch {
+      return { mode: 'private' }
+    }
+  }
+  function save(mode) {
+    writeFileSync(filePath, JSON.stringify({ mode }, null, 2), 'utf8')
+  }
+  return {
+    get: () => load().mode,
+    set(value) {
+      const mode = value === 'public' ? 'public' : 'private'
+      save(mode)
+      return mode
+    }
+  }
+}

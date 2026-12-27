@@ -37,7 +37,8 @@ import {
   imagesToPdfBuffer,
   createAntiEditStore,
   parseScheduleTime,
-  createScheduleManager
+  createScheduleManager,
+  createBotModeStore
 } from './general-tools.js'
 import {
   createGroupGuardStore,
@@ -46,6 +47,7 @@ import {
 } from './group-guard.js'
 
 const modeStore = createModeStore()
+export const botModeStore = createBotModeStore()
 export const callBlockStore = createCallBlockStore()
 export const groupGuardStore = createGroupGuardStore()
 export const antiEditStore = createAntiEditStore()
@@ -187,6 +189,30 @@ const list = [
   { name: 'allcmds', aliases: ['list', 'commandlist', 'cmds'], category: 'Bot System', description: 'List commands, aliases and descriptions', run: async ({ reply, react = noopReact, config, commands }) => {
     const sent = await reply(formatCommandList(config, commands))
     await reactAfterReply(react, '📋', sent)
+  } },
+  { name: 'mode', aliases: ['botmode', 'selfmode'], category: 'Bot System', description: 'Switch bot between public and private mode (default private)', run: async ({ message, args = [], reply, react = noopReact, config }) => {
+    if (!message?.key?.fromMe) {
+      await react('❌')
+      return reply('*Error :* Only the bot owner can change bot mode.')
+    }
+    const sub = (args[0] || '').toLowerCase()
+    const current = botModeStore.get()
+    const usage = `*Usage :*\n${config.prefix}mode public\n${config.prefix}mode private`
+    if (!sub || sub === 'status') {
+      return reply(`*Bot Mode :* ${current.toUpperCase()}\n*Info :* ${current === 'private' ? 'Only owner can use commands.' : 'Everyone can use commands.'}\n\n${usage}`)
+    }
+    if (sub === 'public' || sub === 'private') {
+      const next = botModeStore.set(sub)
+      const sent = await reply(
+        `*Bot Mode :* ${next.toUpperCase()}\n` +
+        `*Status :* Updated Successfully\n` +
+        `*Info :* ${next === 'private' ? 'Only owner can use commands now.' : 'Everyone can use commands now.'}`
+      )
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    await react('❌')
+    return reply(`*Error :* Unknown mode.\n\n${usage}`)
   } },
 
   // ---------- Media Downloaders (Kosem-Bot style + local yt-dlp fallback) ----------
