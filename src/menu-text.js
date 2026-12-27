@@ -1,5 +1,12 @@
 const cleanName = value => String(value || 'Friend').replace(/[\r\n*_~`]/g, '').trim().slice(0, 30) || 'Friend'
 const CATEGORY_ORDER = ['Bot System', 'General', 'Utility', 'Media', 'About']
+const CATEGORY_ICONS = {
+  'Bot System': '🤖',
+  General: '🧭',
+  Utility: '🔧',
+  Media: '🎞️',
+  About: 'ℹ️'
+}
 
 function sortCategories(groups) {
   return [...groups].sort(([a], [b]) => {
@@ -21,18 +28,24 @@ export function formatMenu(config, commands, { name, category } = {}) {
     return 'Available categories: ' + [...groups.keys()].map(key => key.toLowerCase()).join(', ')
   }
   const bot = cleanName(config.botName)
+  const total = new Set(commands.values()).size
   const lines = [
     '❖ ── ✦ *' + bot.toUpperCase() + '* ✦ ── ❖',
-    '✦ Welcome, ' + cleanName(name),
-    '✦ Owner : ' + cleanName(config.ownerName),
-    '✦ Prefix : ' + config.prefix + '  ·  Cmds : ' + new Set(commands.values()).size
+    '',
+    '👋🏻 *Hello:* ' + cleanName(name),
+    '👑 *Owner:* ' + cleanName(config.ownerName),
+    '🤖 *Total Commands:* ' + total,
+    '✦ *Prefix:* ' + config.prefix + '  ·  Cmds : ' + total,
+    '╰━━━━━━━━━━━━━━━━┈⊷'
   ]
   const visible = selected ? [selected] : sortCategories(groups)
   for (const [key, items] of visible) {
-    lines.push('', '✦ *' + key + '*')
-    for (const item of items) lines.push('◈ ' + config.prefix + item)
+    const icon = CATEGORY_ICONS[key] ? CATEGORY_ICONS[key] + ' ' : ''
+    lines.push('', '┌──『 *' + icon + key + '* 』')
+    for (const item of items) lines.push('│ ⟐ ' + config.prefix + item)
+    lines.push('└──────────────┈⊷')
   }
-  lines.push('', 'Use ' + config.prefix + 'menu <category>')
+  lines.push('', '> Powered by ' + bot)
   return lines.join('\n')
 }
 
@@ -44,17 +57,23 @@ export function formatCommandList(config, commands) {
   }
   const bot = cleanName(config.botName)
   const lines = [
-    '❖ ── ✦ *' + bot.toUpperCase() + '* ✦ ── ❖',
-    '✦ Command List',
-    '✦ Prefix : ' + config.prefix + '  ·  Cmds : ' + new Set(commands.values()).size
+    '❖ ─ ✦ *COMMANDS* ✦ ─ ❖',
+    '',
+    '🤖 *Bot:* ' + bot,
+    '👑 *Developer:* ' + cleanName(config.ownerName),
+    '⚡ *Prefix:* [ ' + config.prefix + ' ]',
+    '╰━━━━━━━━━━━━━━┈⊷'
   ]
   for (const [category, items] of sortCategories(groups)) {
-    lines.push('', '✦ *' + category + '*')
+    const icon = CATEGORY_ICONS[category] ? CATEGORY_ICONS[category] + ' ' : ''
+    lines.push('', '┌──『 *' + icon + category + '* 』')
     for (const item of items) {
-      lines.push('◈ *' + config.prefix + item.name + '*')
-      if (item.aliases?.length) lines.push('  Aliases · ' + item.aliases.map(alias => config.prefix + alias).join(', '))
-      lines.push('  ' + item.description)
+      const aliasesText = item.aliases?.length ? ' _(' + item.aliases.join(', ') + ')_' : ''
+      lines.push('│ ⟐ *' + config.prefix + item.name + '*' + aliasesText)
+      lines.push('│   ↳ ' + item.description)
     }
+    lines.push('└───────────┈⊷')
   }
+  lines.push('', '> Powered by ' + bot)
   return lines.join('\n')
 }
