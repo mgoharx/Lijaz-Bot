@@ -363,15 +363,20 @@ export function createAntiDelete({
     const mentions = sender.mention ? [sender.mention] : undefined
 
     const bodyLines = [
-      `*Sender :* ${sender.label}`,
-      ...(pushName ? [`*Name :* ${pushName}`] : []),
-      `*Chat :* ${chatName}`,
-      `*Time :* ${time}`,
-      `*Type :* ${info.typeLabel}`
+      '❖ ── ✦ 𝐀𝐍𝐓𝐈 𝐃𝐄𝐋𝐄𝐓𝐄 ✦ ── ❖',
+      '',
+      `👤 *Sender :* ${sender.label}`,
+      ...(pushName ? [`🏷️ *Name :* ${pushName}`] : []),
+      `📍 *Chat :* ${chatName}`,
+      `🕰️ *Time :* ${time}`,
+      `📦 *Type :* ${info.typeLabel}`
     ]
-    if (info.text) bodyLines.push('', `*Message :* ${info.text}`)
-    else if (info.kind === 'text') bodyLines.push('', '*Message :* [Empty message]')
-    const caption = formatChatReply(bodyLines.join('\n'), { title: 'Anti Delete' })
+    if (info.text) {
+      bodyLines.push('', '❖ ── ✦ 𝐌𝐄𝐒𝐒𝐀𝐆𝐄 ✦ ── ❖', `💬 ${info.text}`)
+    } else if (info.kind === 'text') {
+      bodyLines.push('', '❖ ── ✦ 𝐌𝐄𝐒𝐒𝐀𝐆𝐄 ✦ ── ❖', '💬 [Empty message]')
+    }
+    const caption = bodyLines.join('\n')
 
     const getBuffer = async () => {
       const cached = mediaCache.get(found.storeKey)
