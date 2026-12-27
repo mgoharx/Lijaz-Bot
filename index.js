@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { performance } from 'node:perf_hooks'
 import { dirname, join } from 'node:path'
-import { commands, getText, callBlockStore } from './src/commands.js'
+import { commands, getText, callBlockStore, groupGuardStore } from './src/commands.js'
 import { createMessageRunner } from './src/message-runner.js'
 import { unwrapMessage, isRecentOwnAppend, createBotSender } from './src/message-routing.js'
 import { chooseSessionPath } from './src/session-location.js'
@@ -14,6 +14,7 @@ import { styleOutgoing } from './src/chat-style.js'
 import { createChannelDecorator } from './src/channel-link.js'
 import { classifyDisconnect, createRateLimiter, humanTyping } from './src/safety.js'
 import { createAntiDelete } from './src/anti-delete.js'
+import { createGroupGuard } from './src/group-guard.js'
 import { createWebPanelServer } from './src/web-panel.js'
 import {
   decodeSessionId,
@@ -86,6 +87,7 @@ const antiDelete = createAntiDelete({
     return botSender.send(sock, jid, payload)
   }
 })
+const groupGuard = createGroupGuard({ store: groupGuardStore })
 
 function debug(message) {
   if (config.debugMessages !== false) pushLog('[Messages] ' + message)
@@ -446,6 +448,16 @@ async function connect() {
       antiDelete.handleUpsert(sock, message).catch(reportError)
       if (jid === 'status@broadcast') continue
       if (type === 'append' && !isRecentOwnAppend(message, startedAt)) continue
+      if (jid.endsWith('@g.us') && !message.key.fromMe) {
+        const hit = await groupGuard.enforce({
+          sock,
+          message,
+          content,
+          sendNotice: (targetJid, payload) =>
+            botSender.send(sock, targetJid, styleOutgoing(payload, { botName: config.botName, title: 'Group Guard' }))
+        }).catch(err => { reportError(err); return null })
+        if (hit) continue
+      }
       if (!config.prefix || text.length > 4096 || !text.startsWith(config.prefix)) continue
       const [name, ...args] = text.slice(config.prefix.length).trim().split(/\s+/)
       const command = commands.get(name?.toLowerCase())
@@ -504,19 +516,30 @@ async function connect() {
       }
     }
   })
-  if (config.welcome) {
-    sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
-      if (sock !== activeSock || action !== 'add') return
-      for (const participant of participants) {
-        const jid = typeof participant === 'string' ? participant : participant.id
-        if (!jid) continue
-        await botSender.send(sock, id, styleOutgoing(
-          { text: 'Welcome to the group, @' + jid.split('@')[0] + '!', mentions: [jid] },
-          { botName: config.botName, title: 'Welcome' }
-        )).catch(reportError)
-      }
-    })
-  }
+  sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
+    if (sock !== activeSock || action !== 'add') return
+    const customWelcome = groupGuardStore.getWelcome(id)
+    if (!customWelcome.enabled && !config.welcome) return
+    let groupName = 'Group'
+    if (customWelcome.enabled && customWelcome.text.includes('{group}')) {
+      try {
+        const meta = await groupGuard.getMetadata(sock, id)
+        if (meta?.subject) groupName = meta.subject
+      } catch { /* fallback */ }
+    }
+    for (const participant of participants) {
+      const pJid = typeof participant === 'string' ? participant : participant?.id
+      if (!pJid) continue
+      const userMention = '@' + pJid.split('@')[0].split(':')[0]
+      const welcomeText = customWelcome.enabled
+        ? customWelcome.text.replaceAll('{user}', userMention).replaceAll('{group}', groupName)
+        : `Welcome to the group, ${userMention}!`
+      await botSender.send(sock, id, styleOutgoing(
+        { text: welcomeText, mentions: [pJid] },
+        { botName: config.botName, title: 'Welcome' }
+      )).catch(reportError)
+    }
+  })
 }
 
 function reportError(error) {
