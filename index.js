@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { performance } from 'node:perf_hooks'
 import { dirname, join } from 'node:path'
-import { commands, getText } from './src/commands.js'
+import { commands, getText, callBlockStore } from './src/commands.js'
 import { createMessageRunner } from './src/message-runner.js'
 import { unwrapMessage, isRecentOwnAppend, createBotSender } from './src/message-routing.js'
 import { chooseSessionPath } from './src/session-location.js'
@@ -489,6 +489,20 @@ async function connect() {
   sock.ev.on('messages.update', async (updates) => {
     if (sock !== activeSock) return
     await antiDelete.handleUpdates(sock, updates).catch(reportError)
+  })
+  sock.ev.on('call', async (calls) => {
+    if (sock !== activeSock || !botActivated) return
+    for (const call of calls || []) {
+      if (call?.status !== 'offer') continue
+      if (callBlockStore.isBlocked(call)) {
+        try {
+          await sock.rejectCall(call.id, call.from)
+          pushLog('[CallBlock] Auto-declined call from ' + (call.callerPn || call.from))
+        } catch (err) {
+          reportError(err)
+        }
+      }
+    }
   })
   if (config.welcome) {
     sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
