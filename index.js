@@ -79,7 +79,12 @@ const antiDelete = createAntiDelete({
   logger,
   downloadMedia: downloadMediaMessage,
   isBotMessage: id => botSender.isBotMessage(id),
-  sendToSelf: (sock, jid, content) => botSender.send(sock, jid, content)
+  sendToSelf: async (sock, jid, content, kind) => {
+    const payload = kind === 'viewonce'
+      ? await decorateChannel(content, { sock, config, command: 'viewonce' })
+      : content
+    return botSender.send(sock, jid, payload)
+  }
 })
 
 function debug(message) {
