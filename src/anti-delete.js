@@ -532,20 +532,20 @@ export function createAntiDelete({
 
     if (mediaKey === 'imageMessage') {
       if (buffer?.length) {
-        await sendToSelf(sock, myJid, { image: buffer, caption, mimetype: mediaObj.mimetype || 'image/jpeg', mentions })
+        await sendToSelf(sock, myJid, { image: buffer, caption, mimetype: mediaObj.mimetype || 'image/jpeg', mentions }, 'viewonce')
       } else {
-        await sendToSelf(sock, myJid, { text: caption + '\n\n⚠️ [View-once photo could not be downloaded]', mentions })
+        await sendToSelf(sock, myJid, { text: caption + '\n\n⚠️ [View-once photo could not be downloaded]', mentions }, 'viewonce')
       }
     } else if (mediaKey === 'videoMessage') {
       if (buffer?.length) {
-        await sendToSelf(sock, myJid, { video: buffer, caption, mimetype: mediaObj.mimetype || 'video/mp4', mentions })
+        await sendToSelf(sock, myJid, { video: buffer, caption, mimetype: mediaObj.mimetype || 'video/mp4', mentions }, 'viewonce')
       } else {
-        await sendToSelf(sock, myJid, { text: caption + '\n\n⚠️ [View-once video could not be downloaded]', mentions })
+        await sendToSelf(sock, myJid, { text: caption + '\n\n⚠️ [View-once video could not be downloaded]', mentions }, 'viewonce')
       }
     } else {
-      await sendToSelf(sock, myJid, { text: caption, mentions })
+      await sendToSelf(sock, myJid, { text: caption, mentions }, 'viewonce')
       if (buffer?.length) {
-        await sendToSelf(sock, myJid, { audio: buffer, mimetype: mediaObj.mimetype || 'audio/ogg; codecs=opus', ptt: Boolean(mediaObj.ptt) })
+        await sendToSelf(sock, myJid, { audio: buffer, mimetype: mediaObj.mimetype || 'audio/ogg; codecs=opus', ptt: Boolean(mediaObj.ptt) }, 'viewonce')
       }
     }
     return true
