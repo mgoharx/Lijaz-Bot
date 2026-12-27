@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { performance } from 'node:perf_hooks'
 import { dirname, join } from 'node:path'
-import { commands, getText, callBlockStore, groupGuardStore, antiEditStore, scheduleManager } from './src/commands.js'
+import { commands, getText, callBlockStore, groupGuardStore, antiEditStore, scheduleManager, botModeStore } from './src/commands.js'
 import { createMessageRunner } from './src/message-runner.js'
 import { unwrapMessage, isRecentOwnAppend, createBotSender } from './src/message-routing.js'
 import { chooseSessionPath } from './src/session-location.js'
@@ -467,6 +467,10 @@ async function connect() {
       const command = commands.get(name?.toLowerCase())
       if (!command) {
         debug('Unknown command')
+        continue
+      }
+      if (botModeStore.get() === 'private' && !message.key.fromMe) {
+        debug('Ignored command (private mode): ' + command.name)
         continue
       }
       const senderKey = message.key.participant || jid
