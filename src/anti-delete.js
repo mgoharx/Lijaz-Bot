@@ -498,7 +498,7 @@ export function createAntiDelete({
     const mentions = sender.mention ? [sender.mention] : undefined
 
     const bodyLines = [
-      '❖ ── ✦ 𝐀𝐍𝐓𝐈 𝐕𝐈𝐄𝐖𝐎𝐍𝐂𝐄 ✦ ── ❖',
+      '❖ ── ✦ 𝐕𝐈𝐄𝐖𝐎𝐍𝐂𝐄 ✦ ── ❖',
       '',
       `👤 *Sender :* ${sender.label}`,
       ...(pushName ? [`🏷️ *Name :* ${pushName}`] : []),
