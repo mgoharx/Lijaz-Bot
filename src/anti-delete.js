@@ -1,7 +1,8 @@
-// Always-on Anti-Delete for text, media, documents, and WhatsApp Status (status@broadcast).
+// Always-on Anti-Delete and Anti-ViewOnce for text, media, documents, and WhatsApp Status (status@broadcast).
 // Compatible with Baileys v7 (including @lid JIDs and status@broadcast revokes).
 
-import { formatChatReply } from './chat-style.js'
+import { downloadContentFromMessage } from '@whiskeysockets/baileys'
+import { hasViewOnceWrapper } from './general-tools.js'
 
 const REVOKE_TYPE = 0
 const REVOKE_STUB_TYPE = 1
@@ -217,6 +218,7 @@ export function createAntiDelete({
   timezone = 'Asia/Karachi',
   logger,
   downloadMedia,
+  downloadContent = downloadContentFromMessage,
   isBotMessage = () => false,
   sendToSelf = (sock, jid, content) => sock.sendMessage(jid, content),
   now = Date.now,
@@ -229,6 +231,7 @@ export function createAntiDelete({
   const byKey = new Map()
   const byId = new Map()
   const handled = new Set()
+  const handledViewOnce = new Set()
   const mediaCache = new Map()
   const groupNames = new Map()
   let mediaCacheBytes = 0
@@ -269,6 +272,9 @@ export function createAntiDelete({
     }
     while (handled.size > maxHandled) {
       handled.delete(handled.values().next().value)
+    }
+    while (handledViewOnce.size > maxHandled) {
+      handledViewOnce.delete(handledViewOnce.values().next().value)
     }
   }
 
@@ -447,11 +453,112 @@ export function createAntiDelete({
     }
   }
 
+  async function handleViewOnce(sock, message) {
+    const remoteJid = message?.key?.remoteJid
+    const id = message?.key?.id
+    if (!remoteJid || !id || !message?.message) return false
+    if (message.key.fromMe || isBotMessage(id)) return false
+    if (remoteJid === 'status@broadcast' || isIgnorableJid(remoteJid)) return false
+    if (!hasViewOnceWrapper(message.message)) return false
+
+    const dedupeKey = makeKey(remoteJid, id)
+    if (handledViewOnce.has(dedupeKey)) return false
+
+    const msgTime = toTimestampMs(message.messageTimestamp)
+    if (msgTime && msgTime < startedAt - 10_000) return false
+
+    const content = unwrapFullMessage(message.message)
+    let picked = null
+    if (content?.imageMessage) {
+      picked = { key: 'imageMessage', type: 'image', typeLabel: 'View-Once Photo', obj: content.imageMessage }
+    } else if (content?.videoMessage) {
+      picked = { key: 'videoMessage', type: 'video', typeLabel: 'View-Once Video', obj: content.videoMessage }
+    } else if (content?.audioMessage) {
+      picked = {
+        key: 'audioMessage',
+        type: 'audio',
+        typeLabel: content.audioMessage.ptt ? 'View-Once Voice Note' : 'View-Once Audio',
+        obj: content.audioMessage
+      }
+    }
+    if (!picked) return false
+    const { key: mediaKey, type: mediaType, typeLabel, obj: mediaObj } = picked
+    if (!((mediaObj.url || mediaObj.directPath) && mediaObj.mediaKey && mediaObj.mediaKey.length > 0)) return false
+
+    const myJid = getOwnJid(sock)
+    if (!myJid) return false
+
+    handledViewOnce.add(dedupeKey)
+    prune()
+
+    const sender = resolveSender(message)
+    const chatName = await getChatName(sock, remoteJid)
+    const time = formatTime(msgTime || now(), timezone)
+    const pushName = message.pushName && sender.label !== message.pushName ? message.pushName : ''
+    const mentions = sender.mention ? [sender.mention] : undefined
+
+    const bodyLines = [
+      '❖ ── ✦ 𝐀𝐍𝐓𝐈 𝐕𝐈𝐄𝐖𝐎𝐍𝐂𝐄 ✦ ── ❖',
+      '',
+      `👤 *Sender :* ${sender.label}`,
+      ...(pushName ? [`🏷️ *Name :* ${pushName}`] : []),
+      `📍 *Chat :* ${chatName}`,
+      `🕰️ *Time :* ${time}`,
+      `📦 *Type :* ${typeLabel}`
+    ]
+    if (mediaObj.caption) {
+      bodyLines.push('', '❖ ── ✦ 𝐂𝐀𝐏𝐓𝐈𝐎𝐍 ✦ ── ❖', `💬 ${mediaObj.caption}`)
+    }
+    const caption = bodyLines.join('\n')
+
+    let buffer = null
+    try {
+      const stream = await downloadContent(mediaObj, mediaType)
+      const chunks = []
+      for await (const chunk of stream) chunks.push(chunk)
+      buffer = Buffer.concat(chunks)
+    } catch {
+      if (downloadMedia) {
+        try {
+          buffer = await downloadMedia(
+            { key: message.key, message: { [mediaKey]: mediaObj } },
+            'buffer',
+            {},
+            { logger, reuploadRequest: sock?.updateMediaMessage }
+          )
+        } catch { buffer = null }
+      }
+    }
+
+    if (mediaKey === 'imageMessage') {
+      if (buffer?.length) {
+        await sendToSelf(sock, myJid, { image: buffer, caption, mimetype: mediaObj.mimetype || 'image/jpeg', mentions })
+      } else {
+        await sendToSelf(sock, myJid, { text: caption + '\n\n⚠️ [View-once photo could not be downloaded]', mentions })
+      }
+    } else if (mediaKey === 'videoMessage') {
+      if (buffer?.length) {
+        await sendToSelf(sock, myJid, { video: buffer, caption, mimetype: mediaObj.mimetype || 'video/mp4', mentions })
+      } else {
+        await sendToSelf(sock, myJid, { text: caption + '\n\n⚠️ [View-once video could not be downloaded]', mentions })
+      }
+    } else {
+      await sendToSelf(sock, myJid, { text: caption, mentions })
+      if (buffer?.length) {
+        await sendToSelf(sock, myJid, { audio: buffer, mimetype: mediaObj.mimetype || 'audio/ogg; codecs=opus', ptt: Boolean(mediaObj.ptt) })
+      }
+    }
+    return true
+  }
+
   async function handleUpsert(sock, message) {
     if (!message?.key?.id || isBotMessage(message.key.id)) return false
     const revoke = extractRevokeTarget(message)
     if (revoke) return recover(sock, revoke)
     record(sock, message)
+    if (hasViewOnceWrapper(message.message)) {
+      return handleViewOnce(sock, message)
+    }
     return false
   }
 
@@ -495,6 +602,7 @@ export function createAntiDelete({
 
   return {
     record,
+    handleViewOnce,
     handleUpsert,
     handleUpdates,
     getMessage,

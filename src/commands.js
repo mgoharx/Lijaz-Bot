@@ -526,33 +526,13 @@ const list = [
     }
   } },
 
-  { name: 'viewonce', aliases: ['vv', 'revealvo'], category: 'General', description: 'Reveal a replied view-once photo, video or audio (default inbox)', run: async ({ sock, jid, message, args = [], reply, react = noopReact, downloadMediaMessage, getCachedMessage, logger, config }) => {
-    const option = args[0]?.toLowerCase()
-    if (option === 'inbox' || option === 'chat') {
-      const mode = modeStore.set('viewonce', option)
-      const info = mode === 'inbox'
-        ? '*Mode :* Inbox\n*Status :* Updated Successfully\n*Info :* View-once media will now be sent to your inbox silently (no reactions).'
-        : '*Mode :* Chat\n*Status :* Updated Successfully\n*Info :* View-once media will now be sent in the current chat.'
-      const sent = await reply(info)
-      await reactAfterReply(react, '✅', sent)
-      return
-    }
-    const isInbox = modeStore.get('viewonce') === 'inbox'
-    const myJid = getOwnJid(sock)
-    if (isInbox && !myJid) return reply('*Error :* Could not determine your inbox.')
-    const deliver = (payload) => {
-      if (!isInbox) return reply(payload)
-      const styled = typeof payload === 'string'
-        ? { text: formatChatReply(payload, { botName: config.botName, title: 'viewonce' }) }
-        : { ...payload, ...(typeof payload.caption === 'string' ? { caption: formatChatReply(payload.caption, { botName: config.botName, title: 'viewonce' }) } : {}) }
-      return sock.sendMessage(myJid, styled)
-    }
+  { name: 'viewonce', aliases: ['vv', 'revealvo'], category: 'General', description: 'Reveal a replied view-once photo, video or audio', run: async ({ sock, jid, message, reply, react = noopReact, downloadMediaMessage, getCachedMessage, logger, config }) => {
     const target = getQuotedTarget(message, jid)
     if (!target) {
-      return deliver('*Error :* Please reply to a view-once message.\n*Usage :* ' + config.prefix + 'viewonce')
+      return reply('*Error :* Please reply to a view-once message.\n*Usage :* ' + config.prefix + 'viewonce')
     }
     if (!hasViewOnceWrapper(target.rawContent)) {
-      return deliver('*Error :* This is not a view-once message.')
+      return reply('*Error :* This is not a view-once message.')
     }
     const hasUsableMedia = (obj) => Boolean(obj && (obj.url || obj.directPath) && obj.mediaKey && obj.mediaKey.length > 0)
     const pickMedia = (content) => {
@@ -573,13 +553,13 @@ const list = [
       }
     }
     if (!picked) {
-      return deliver('*Error :* Unsupported view-once media type.')
+      return reply('*Error :* Unsupported view-once media type.')
     }
     if (!hasUsableMedia(picked.obj)) {
-      return deliver('*Error :* Unable to load this view-once media.')
+      return reply('*Error :* Unable to load this view-once media.')
     }
     const { key: mediaKey, type: mediaType, obj: mediaObj } = picked
-    if (!isInbox) await react('⏳')
+    await react('⏳')
     try {
       let buffer
       try {
@@ -599,17 +579,17 @@ const list = [
       let sent
       if (mediaKey === 'imageMessage') {
         const cap = mediaObj.caption ? '*Type :* View-Once Photo\n*Caption :* ' + mediaObj.caption : '*Type :* View-Once Photo'
-        sent = await deliver({ image: buffer, caption: cap, mimetype: mediaObj.mimetype || 'image/jpeg' })
+        sent = await reply({ image: buffer, caption: cap, mimetype: mediaObj.mimetype || 'image/jpeg' })
       } else if (mediaKey === 'videoMessage') {
         const cap = mediaObj.caption ? '*Type :* View-Once Video\n*Caption :* ' + mediaObj.caption : '*Type :* View-Once Video'
-        sent = await deliver({ video: buffer, mimetype: mediaObj.mimetype || 'video/mp4', caption: cap })
+        sent = await reply({ video: buffer, mimetype: mediaObj.mimetype || 'video/mp4', caption: cap })
       } else {
-        sent = await deliver({ audio: buffer, mimetype: mediaObj.mimetype || 'audio/ogg; codecs=opus', ptt: Boolean(mediaObj.ptt) })
+        sent = await reply({ audio: buffer, mimetype: mediaObj.mimetype || 'audio/ogg; codecs=opus', ptt: Boolean(mediaObj.ptt) })
       }
-      if (!isInbox) await reactAfterReply(react, '✅', sent)
+      await reactAfterReply(react, '✅', sent)
     } catch (err) {
-      if (!isInbox) await react('❌')
-      await deliver('*Error :* ' + (err?.message || 'Could not reveal view-once media.')).catch(() => {})
+      await react('❌')
+      await reply('*Error :* ' + (err?.message || 'Could not reveal view-once media.')).catch(() => {})
     }
   } },
 
