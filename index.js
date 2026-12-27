@@ -356,7 +356,7 @@ async function connect() {
               `✨ *${config.botName} is successfully connected and Online!*\n\n` +
               `👑 *Owner:* ${config.ownerName || 'Lijaz'}\n` +
               `🟢 *Status:* Active\n\n` +
-              `📝 *Description:* This is an advanced WhatsApp bot made by Muhammad Gohar.\n` +
+              `📝 *Description:* This is an advanced WhatsApp bot made by Muhammad Lijaz.\n` +
               `╰━━━━━━━━━━━━┈⊷`
             const formattedBoot = { text: bootText }
             let styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
