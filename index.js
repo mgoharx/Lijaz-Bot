@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { performance } from 'node:perf_hooks'
 import { dirname, join } from 'node:path'
-import { commands, getText, callBlockStore, groupGuardStore } from './src/commands.js'
+import { commands, getText, callBlockStore, groupGuardStore, antiEditStore, scheduleManager } from './src/commands.js'
 import { createMessageRunner } from './src/message-runner.js'
 import { unwrapMessage, isRecentOwnAppend, createBotSender } from './src/message-routing.js'
 import { chooseSessionPath } from './src/session-location.js'
@@ -80,6 +80,7 @@ const antiDelete = createAntiDelete({
   logger,
   downloadMedia: downloadMediaMessage,
   isBotMessage: id => botSender.isBotMessage(id),
+  isAntiEditEnabled: () => antiEditStore.isEnabled(),
   sendToSelf: async (sock, jid, content, kind) => {
     const payload = kind === 'viewonce'
       ? await decorateChannel(content, { sock, config, command: 'viewonce' })
@@ -343,6 +344,11 @@ async function connect() {
       connected = true
       retryDelay = 5000
       pushLog(config.botName + ' connected.')
+      scheduleManager.setSender(async (targetJid, text) => {
+        if (!activeSock) throw new Error('Bot not connected')
+        await botSender.send(activeSock, targetJid, { text })
+      })
+      scheduleManager.armAll()
       setTimeout(async () => {
         try {
           const myNumber = sock.user?.id?.split('@')[0]?.split(':')[0]
