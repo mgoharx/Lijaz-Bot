@@ -34,9 +34,94 @@ import {
   normalizeCallTarget,
   createCallBlockStore
 } from './general-tools.js'
+import {
+  createGroupGuardStore,
+  RULE_LABELS,
+  isGroupAdmin
+} from './group-guard.js'
 
 const modeStore = createModeStore()
 export const callBlockStore = createCallBlockStore()
+export const groupGuardStore = createGroupGuardStore()
+
+async function canManageGroup(sock, jid, message) {
+  if (message?.key?.fromMe) return true
+  if (!jid?.endsWith('@g.us')) return false
+  try {
+    const meta = await sock.groupMetadata(jid)
+    return isGroupAdmin(meta, message?.key?.participant, message?.key?.participantAlt)
+  } catch {
+    return false
+  }
+}
+
+function makeGroupRuleCommand({ name, aliases, description }) {
+  const label = RULE_LABELS[name] || name
+  return {
+    name,
+    aliases,
+    category: 'Group',
+    description,
+    run: async ({ sock, jid, message, args = [], reply, react = noopReact, config }) => {
+      if (!jid?.endsWith('@g.us')) {
+        await react('❌')
+        return reply('*Error :* This command can only be used inside a group.')
+      }
+      if (!(await canManageGroup(sock, jid, message))) {
+        await react('❌')
+        return reply('*Error :* Only group admins or the bot owner can change this setting.')
+      }
+      const sub = (args[0] || '').toLowerCase()
+      const current = groupGuardStore.getRule(jid, name)
+      const usage =
+        `*Usage :*\n` +
+        `${config.prefix}${name} on\n` +
+        `${config.prefix}${name} off\n` +
+        `${config.prefix}${name} delete _(default)_\n` +
+        `${config.prefix}${name} kick\n` +
+        `${config.prefix}${name} warn <count>`
+
+      if (!sub || sub === 'status') {
+        return reply(
+          `*Setting :* ${label} Guard\n` +
+          `*Status :* ${current.enabled ? 'ON' : 'OFF'}\n` +
+          `*Action :* ${current.action}\n` +
+          `*Warn Limit :* ${current.warnLimit}\n\n` +
+          usage
+        )
+      }
+
+      let updated
+      if (sub === 'on' || sub === 'enable') {
+        updated = groupGuardStore.updateRule(jid, name, { enabled: true })
+      } else if (sub === 'off' || sub === 'disable') {
+        updated = groupGuardStore.updateRule(jid, name, { enabled: false })
+      } else if (sub === 'delete' || sub === 'del') {
+        updated = groupGuardStore.updateRule(jid, name, { enabled: true, action: 'delete' })
+      } else if (sub === 'kick' || sub === 'remove') {
+        updated = groupGuardStore.updateRule(jid, name, { enabled: true, action: 'kick' })
+      } else if (sub === 'warn' || sub === 'warning') {
+        const parsedLimit = args[1] ? Number.parseInt(args[1], 10) : current.warnLimit
+        if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 10) {
+          await react('❌')
+          return reply(`*Error :* Warning limit must be between 1 and 10.\n*Example :* ${config.prefix}${name} warn 3`)
+        }
+        updated = groupGuardStore.updateRule(jid, name, { enabled: true, action: 'warn', warnLimit: parsedLimit })
+      } else {
+        await react('❌')
+        return reply(`*Error :* Unknown option.\n\n${usage}`)
+      }
+
+      const sent = await reply(
+        `*Setting :* ${label} Guard\n` +
+        `*Status :* ${updated.enabled ? 'ON' : 'OFF'}\n` +
+        `*Action :* ${updated.action}` +
+        (updated.action === 'warn' ? `\n*Warn Limit :* ${updated.warnLimit} (kick after limit)` : '')
+      )
+      await reactAfterReply(react, '✅', sent)
+    }
+  }
+}
 
 export function getText(content) {
   return content?.conversation || content?.extendedTextMessage?.text ||
@@ -377,7 +462,7 @@ const list = [
     }
   } },
 
-  { name: 'groupinfo', aliases: ['ginfo', 'gdetails', 'groupdetails', 'groupstats', 'chatinfo'], category: 'General', description: 'Show group information', run: async ({ sock, jid, reply, react = noopReact }) => {
+  { name: 'groupinfo', aliases: ['ginfo', 'gdetails', 'groupdetails', 'groupstats', 'chatinfo'], category: 'Group', description: 'Show group information', run: async ({ sock, jid, reply, react = noopReact }) => {
     if (!jid?.endsWith('@g.us')) return reply('*Error :* This command only works in groups.')
     try {
       const metadata = await sock.groupMetadata(jid)
@@ -668,6 +753,116 @@ const list = [
       })
       await reactAfterReply(react, '✅', sent)
     }
+  } },
+
+  // ---------- Group Commands ----------
+  makeGroupRuleCommand({
+    name: 'antistatusmention',
+    aliases: ['antistatus', 'asm'],
+    description: 'Block group status mentions (delete/kick/warn)'
+  }),
+  makeGroupRuleCommand({
+    name: 'antilink',
+    aliases: ['al'],
+    description: 'Block links in group (delete/kick/warn)'
+  }),
+  makeGroupRuleCommand({
+    name: 'antisticker',
+    aliases: ['as'],
+    description: 'Block stickers in group (delete/kick/warn)'
+  }),
+  makeGroupRuleCommand({
+    name: 'antivideo',
+    aliases: ['av'],
+    description: 'Block videos in group (delete/kick/warn)'
+  }),
+  makeGroupRuleCommand({
+    name: 'antichannelspost',
+    aliases: ['antichannelpost', 'antichannel', 'acp'],
+    description: 'Block forwarded channel posts (delete/kick/warn)'
+  }),
+
+  { name: 'resetwarn', aliases: ['clearwarn', 'rw'], category: 'Group', description: 'Reset warnings for a group member or all members', run: async ({ sock, jid, message, args = [], reply, react = noopReact, config }) => {
+    if (!jid?.endsWith('@g.us')) {
+      await react('❌')
+      return reply('*Error :* This command can only be used inside a group.')
+    }
+    if (!(await canManageGroup(sock, jid, message))) {
+      await react('❌')
+      return reply('*Error :* Only group admins or the bot owner can reset warnings.')
+    }
+    const rawArg = args.join(' ').trim().toLowerCase()
+    if (rawArg === 'all') {
+      const count = groupGuardStore.resetAllWarnings(jid)
+      const sent = await reply(`*Action :* Warnings Reset\n*Cleared :* ${count} member(s)`)
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    const ctx = extractContextInfo(message)
+    const quoted = getQuotedTarget(message, jid)
+    const target =
+      (ctx?.mentionedJid?.[0]) ||
+      (quoted?.key?.participant) ||
+      (rawArg ? normalizeTargetJid(rawArg) : '')
+    if (!target) {
+      return reply(
+        '*Usage :*\n' +
+        `${config.prefix}resetwarn @user\n` +
+        `${config.prefix}resetwarn <number>\n` +
+        `${config.prefix}resetwarn all\n` +
+        '_Or reply to a member message._'
+      )
+    }
+    const user = target.split('@')[0].split(':')[0]
+    const had = groupGuardStore.resetWarning(jid, target)
+    const sent = await reply({
+      text: had
+        ? `*Action :* Warnings Reset\n*User :* @${user}\n*Warnings :* 0`
+        : `*User :* @${user}\n*Warnings :* Already 0`,
+      mentions: [target]
+    })
+    await reactAfterReply(react, '✅', sent)
+  } },
+
+  { name: 'setwelcome', aliases: ['welcome'], category: 'Group', description: 'Set or toggle custom welcome message for this group', run: async ({ sock, jid, message, args = [], reply, react = noopReact, config }) => {
+    if (!jid?.endsWith('@g.us')) {
+      await react('❌')
+      return reply('*Error :* This command can only be used inside a group.')
+    }
+    if (!(await canManageGroup(sock, jid, message))) {
+      await react('❌')
+      return reply('*Error :* Only group admins or the bot owner can change welcome message.')
+    }
+    const rawText = args.join(' ').trim()
+    const lower = rawText.toLowerCase()
+    const current = groupGuardStore.getWelcome(jid)
+    const usage =
+      '*Usage :*\n' +
+      `${config.prefix}setwelcome <message>\n` +
+      `${config.prefix}setwelcome on\n` +
+      `${config.prefix}setwelcome off\n` +
+      '_Placeholders: {user} and {group}_'
+
+    if (!rawText || lower === 'status') {
+      return reply(
+        `*Setting :* Group Welcome\n*Status :* ${current.enabled ? 'ON' : 'OFF'}\n*Message :* ${current.text}\n\n${usage}`
+      )
+    }
+    if (lower === 'on' || lower === 'enable') {
+      const next = groupGuardStore.setWelcome(jid, { enabled: true })
+      const sent = await reply(`*Setting :* Group Welcome\n*Status :* ON\n*Message :* ${next.text}`)
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    if (lower === 'off' || lower === 'disable') {
+      groupGuardStore.setWelcome(jid, { enabled: false })
+      const sent = await reply('*Setting :* Group Welcome\n*Status :* OFF')
+      await reactAfterReply(react, '✅', sent)
+      return
+    }
+    const next = groupGuardStore.setWelcome(jid, { enabled: true, text: rawText })
+    const sent = await reply(`*Setting :* Group Welcome\n*Status :* ON\n*Message :* ${next.text}`)
+    await reactAfterReply(react, '✅', sent)
   } },
 
   // ---------- Utility Commands ----------

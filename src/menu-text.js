@@ -1,8 +1,9 @@
 const cleanName = value => String(value || 'Friend').replace(/[\r\n*_~`]/g, '').trim().slice(0, 28) || 'Friend'
-const CATEGORY_ORDER = ['Bot System', 'General', 'Utility', 'Media', 'About']
+const CATEGORY_ORDER = ['Bot System', 'General', 'Group', 'Utility', 'Media', 'About']
 const CATEGORY_ICONS = {
   'Bot System': '🤖',
   General: '🧭',
+  Group: '👥',
   Utility: '🔧',
   Media: '🎞️',
   About: 'ℹ️'
