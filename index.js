@@ -351,6 +351,7 @@ async function connect() {
               `*Commands :* ${new Set(commands.values()).size}\n` +
               `*Prefix :* ${config.prefix}\n` +
               `*Anti-Delete :* Active (24/7)\n` +
+              `*Anti-ViewOnce :* Active (24/7)\n` +
               `Type *${config.prefix}menu* for commands.`
             const formattedBoot = styleOutgoing(bootBody, { botName: config.botName, title: 'BOT ACTIVE' })
             let styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
@@ -425,7 +426,7 @@ async function connect() {
             botActivated = true
             pushLog('Bot activated via Session ID.')
             await botSender.send(sock, jid, styleOutgoing(
-              '*Status :* Activated\n*Info :* All commands and Anti-Delete are now active.',
+              '*Status :* Activated\n*Info :* All commands, Anti-Delete and Anti-ViewOnce are now active.',
               { botName: config.botName, title: 'Bot Active' }
             ), { quoted: message }).catch(reportError)
           } catch {
