@@ -528,6 +528,9 @@ async function connect() {
     if (sock !== activeSock || action !== 'add') return
     const customWelcome = groupGuardStore.getWelcome(id)
     if (!customWelcome.enabled && !config.welcome) return
+    // Wait briefly so WhatsApp finishes syncing the new member's group keys before sending welcome.
+    await new Promise(resolve => setTimeout(resolve, 3500))
+    if (sock !== activeSock) return
     let groupName = 'Group'
     if (customWelcome.enabled && customWelcome.text.includes('{group}')) {
       try {
@@ -536,7 +539,9 @@ async function connect() {
       } catch { /* fallback */ }
     }
     for (const participant of participants) {
-      const pJid = typeof participant === 'string' ? participant : participant?.id
+      const pJid = typeof participant === 'string'
+        ? participant
+        : (participant?.phoneNumber || participant?.id)
       if (!pJid) continue
       const userMention = '@' + pJid.split('@')[0].split(':')[0]
       const welcomeText = customWelcome.enabled
