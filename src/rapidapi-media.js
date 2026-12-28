@@ -788,3 +788,149 @@ function extractInstagramPostImages(data) {
 
   return []
 }
+
+const VIDEO_EXTS = new Set(['mp4', 'mov', 'mkv', 'webm', 'm4v', '3gp'])
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp'])
+const EXT_MIMES = {
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  webm: 'video/webm',
+  m4v: 'video/mp4',
+  '3gp': 'video/3gpp',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp'
+}
+
+export function getDiskwalaRapidApiConfig(env = process.env) {
+  const key = String(env.RAPIDAPI_DISKWALA_KEY || env.RAPIDAPI_KEY || '').trim()
+  const host = String(env.RAPIDAPI_DISKWALA_HOST || '').trim()
+  return key && host ? { key, host } : null
+}
+
+export function diskwalaUrl(text) {
+  const raw = String(text || '').trim()
+  const match = raw.match(/https?:\/\/[^\s]+/i)
+  if (!match) return null
+  const candidate = match[0].replace(/[),.;!?]+$/, '')
+  try {
+    const parsed = new URL(candidate)
+    const host = parsed.hostname.toLowerCase()
+    if (host === 'diskwala.com' || host.endsWith('.diskwala.com')) return candidate
+  } catch { /* ignore invalid URL */ }
+  return null
+}
+
+function inferExtensionFromNameOrUrl(name, url) {
+  const candidates = [String(name || '')]
+  try {
+    const parsed = new URL(String(url || ''))
+    candidates.push(parsed.searchParams.get('filename') || '', parsed.pathname || '')
+  } catch { /* ignore invalid URL */ }
+  for (const item of candidates) {
+    const m = item.toLowerCase().match(/\.([a-z0-9]{2,5})(?:$|\?|#)/)
+    if (m?.[1]) return m[1]
+  }
+  return ''
+}
+
+export async function downloadDiskwala(inputUrl, options = {}) {
+  const env = options.env || process.env
+  const fetchImpl = options.fetchImpl || globalThis.fetch
+  const log = options.log || console.log
+  const targetUrl = diskwalaUrl(inputUrl)
+  if (!targetUrl) {
+    throw new Error('Please provide a valid Diskwala link.')
+  }
+
+  const cfg = getDiskwalaRapidApiConfig(env)
+  if (!cfg) {
+    throw new Error('Diskwala RapidAPI is not configured (set RAPIDAPI_DISKWALA_HOST and RAPIDAPI_KEY or RAPIDAPI_DISKWALA_KEY).')
+  }
+
+  const apiUrl = new URL('/api/diskwala/extract', `https://${cfg.host}`).href
+  log(`[DW] Calling RapidAPI (${cfg.host})...`)
+  const res = await fetchImpl(apiUrl, {
+    method: 'POST',
+    signal: AbortSignal.timeout(45000),
+    headers: {
+      'X-RapidAPI-Key': cfg.key,
+      'X-RapidAPI-Host': cfg.host,
+      'Content-Type': 'application/json',
+      Accept: 'application/json'
+    },
+    body: JSON.stringify({ url: targetUrl })
+  })
+
+  const rawText = await res.text()
+  let data = null
+  try { data = JSON.parse(rawText) } catch { data = null }
+
+  if (!res.ok) {
+    const detail = formatErrValue(data?.message || data?.error || rawText) || 'request failed'
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`Diskwala RapidAPI HTTP ${res.status}: ${detail} (check your subscription to Diskwala Downloader on RapidAPI)`)
+    }
+    throw new Error(`Diskwala RapidAPI HTTP ${res.status}: ${detail}`)
+  }
+
+  if (data?.success === false) {
+    throw new Error(`Diskwala error: ${formatErrValue(data?.message || data?.error) || 'extraction failed'}`)
+  }
+
+  const file = data?.file || data?.data?.file || data
+  const downloadUrl = String(
+    file?.download_url || file?.downloadUrl || data?.download_url || data?.downloadUrl || ''
+  ).trim()
+  if (!downloadUrl || !/^https?:\/\//i.test(downloadUrl)) {
+    throw new Error(`Diskwala returned no downloadable link (${summarizePayload(data)}).`)
+  }
+
+  const mediaRes = await fetchImpl(downloadUrl, {
+    method: 'GET',
+    redirect: 'follow',
+    signal: AbortSignal.timeout(60000),
+    headers: { 'User-Agent': USER_AGENT, Accept: '*/*' }
+  })
+  if (!mediaRes.ok) throw new Error(`Diskwala media HTTP ${mediaRes.status}`)
+  const declared = Number(mediaRes.headers?.get?.('content-length') || 0)
+  if (declared && declared > MAX_BYTES) {
+    throw new Error(`File too large (${(declared / 1024 / 1024).toFixed(1)} MB)`)
+  }
+  const buffer = Buffer.from(await mediaRes.arrayBuffer())
+  if (!buffer.length) throw new Error('Empty Diskwala media response')
+  if (buffer.length > MAX_BYTES) {
+    throw new Error(`File too large (${(buffer.length / 1024 / 1024).toFixed(1)} MB)`)
+  }
+
+  const contentType = String(mediaRes.headers?.get?.('content-type') || '').toLowerCase().split(';')[0].trim()
+  const fileName = String(file?.name || '').trim() || 'diskwala-media'
+  let extension = String(file?.extension || '').toLowerCase().replace(/^\./, '').trim()
+  if (!extension) extension = inferExtensionFromNameOrUrl(fileName, downloadUrl)
+  if (!extension && contentType.includes('/')) {
+    const sub = contentType.split('/')[1].split('+')[0]
+    if (sub === 'jpeg') extension = 'jpg'
+    else if (sub === 'quicktime') extension = 'mov'
+    else extension = sub
+  }
+
+  const isVideo = VIDEO_EXTS.has(extension) || contentType.startsWith('video/')
+  const isImage = !isVideo && (IMAGE_EXTS.has(extension) || contentType.startsWith('image/'))
+  const mimetype = (isVideo && contentType.startsWith('video/')) || (isImage && contentType.startsWith('image/'))
+    ? contentType
+    : (EXT_MIMES[extension] || (contentType && contentType !== 'application/octet-stream' ? contentType : (isVideo ? 'video/mp4' : isImage ? 'image/jpeg' : 'application/octet-stream')))
+
+  return {
+    buffer,
+    isVideo,
+    isImage,
+    mimetype,
+    fileName,
+    extension: extension || (isVideo ? 'mp4' : isImage ? 'png' : 'bin'),
+    size: Number(file?.size || buffer.length),
+    title: fileName,
+    source: 'rapidapi'
+  }
+}
