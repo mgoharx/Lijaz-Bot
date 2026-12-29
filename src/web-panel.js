@@ -454,15 +454,20 @@ export function createWebPanelServer({
     const url = new URL(req.url || '/', 'http://localhost')
     const pathname = url.pathname
 
-    if (req.method === 'GET' && pathname === '/healthz') {
+    if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/healthz') {
       const s = getStatus()
+      if (req.method === 'HEAD') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+        res.end()
+        return
+      }
       return sendJson(res, 200, { status: s.connected ? 'connected' : 'waiting' })
     }
 
-    if (req.method === 'GET' && pathname === '/') {
+    if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/') {
       const s = getStatus()
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-      res.end(renderPanelHtml({ botName, commandCount: s.commands }))
+      res.end(req.method === 'HEAD' ? undefined : renderPanelHtml({ botName, commandCount: s.commands }))
       return
     }
 
