@@ -15,7 +15,6 @@ import {
   pinterestUrl, downloadPinterest,
   downloadYouTube
 } from './media-downloaders.js'
-import { diskwalaUrl, downloadDiskwala } from './rapidapi-media.js'
 import {
   MAX_CONVERTER_INPUT_BYTES,
   extractContextInfo,
@@ -415,33 +414,6 @@ const list = [
     }
     if (await returnUploadedMedia(ctx, 'youtube', ['video'])) return
     return reply('Usage: ' + config.prefix + 'youtube <YouTube URL or search query>\nOr reply to a video.')
-  } },
-
-  { name: 'diskwala', aliases: ['dw'], category: 'Media', description: 'Download Diskwala MP4 videos and PNG/JPG photos', run: async (ctx) => {
-    const { reply, react = noopReact, args = [], config } = ctx
-    const raw = args.join(' ').trim()
-    const target = diskwalaUrl(raw)
-    if (target) {
-      await react('⬇️')
-      try {
-        const data = await downloadDiskwala(target)
-        const caption = (data.fileName ? '📝 *Title:* ' + data.fileName + '\n\n' : '') + '*BY ' + config.botName.toUpperCase() + '*'
-        if (data.isVideo) {
-          await reply({ video: data.buffer, mimetype: data.mimetype, caption })
-        } else if (data.isImage) {
-          await reply({ image: data.buffer, mimetype: data.mimetype, caption })
-        } else {
-          await reply({ document: data.buffer, mimetype: data.mimetype, fileName: data.fileName, caption })
-        }
-        await react('✅')
-        return
-      } catch (err) {
-        console.error('[DW] ❌ Command error:', err?.message || err)
-        await react('❌')
-        return reply('❌ Failed to download Diskwala media.\n' + (err?.message || 'The link may be invalid or unavailable.'))
-      }
-    }
-    return reply('Usage: ' + config.prefix + 'diskwala <Diskwala URL>\nShortcut: ' + config.prefix + 'dw <Diskwala URL>')
   } },
 
   { name: 'about', aliases: ['abt'], category: 'About', description: 'Owner and developer information', run: async ({ reply, react = noopReact, config }) => {
