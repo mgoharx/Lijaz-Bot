@@ -356,7 +356,6 @@ async function connect() {
           const myJid = myNumber + '@s.whatsapp.net'
 
           if (botActivated && !bootMessageSent) {
-            bootMessageSent = true
             const bootText =
               `❖ ── ✦ 𝐁𝐎𝐓 𝐀𝐂𝐓𝐈𝐕𝐄 ✦ ── ❖\n\n` +
               `✨ *${config.botName} is successfully connected and Online!*\n\n` +
@@ -370,10 +369,28 @@ async function connect() {
               await new Promise(r => setTimeout(r, 2000))
               styledBoot = await decorateChannel(formattedBoot, { sock, config, command: 'boot' })
             }
-            await botSender.send(sock, myJid, styledBoot)
-            pushLog(styledBoot?.contextInfo?.forwardedNewsletterMessageInfo
-              ? 'Bot active notice sent.'
-              : 'Bot active notice sent (no channel banner).')
+            let lastBootErr = null
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              try {
+                await botSender.send(sock, myJid, styledBoot)
+                bootMessageSent = true
+                lastBootErr = null
+                pushLog(styledBoot?.contextInfo?.forwardedNewsletterMessageInfo
+                  ? 'Bot active notice sent.'
+                  : 'Bot active notice sent (no channel banner).')
+                break
+              } catch (bootErr) {
+                lastBootErr = bootErr
+                const msg = String(bootErr?.message || bootErr)
+                if (attempt < 3 && /encryption/i.test(msg)) {
+                  pushLog(`Waiting for WhatsApp encryption keys (retry ${attempt}/2)...`)
+                  await new Promise(r => setTimeout(r, attempt === 1 ? 5000 : 8000))
+                  continue
+                }
+                break
+              }
+            }
+            if (lastBootErr) throw lastBootErr
           }
 
           if (!(await shouldSendSessionId(sessionPath))) return
