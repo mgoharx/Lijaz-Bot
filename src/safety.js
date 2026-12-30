@@ -11,7 +11,10 @@ export function classifyDisconnect(statusCode) {
     return { category: 'recoverable', shouldReconnect: true, backoffMs: 3_000, message: 'WhatsApp requested a stream restart (515).' }
   }
   if (statusCode === 428) {
-    return { category: 'fatal', shouldReconnect: false, backoffMs: 0, message: 'Connection replaced by another session (428).' }
+    return { category: 'recoverable', shouldReconnect: true, backoffMs: 5_000, message: 'Connection closed by WhatsApp (428).' }
+  }
+  if (statusCode === 440) {
+    return { category: 'fatal', shouldReconnect: false, backoffMs: 0, message: 'Connection replaced by another session (440).' }
   }
   if (FATAL_CODES.has(statusCode)) {
     return { category: 'fatal', shouldReconnect: false, backoffMs: 0, message: `Disconnected with fatal code ${statusCode}. Automatic reconnect stopped.` }
