@@ -105,34 +105,33 @@ export function renderPanelHtml({ botName, commandCount }) {
     .orb {
       position: absolute;
       border-radius: 50%;
-      filter: blur(95px);
       will-change: transform;
     }
 
     .orb-1 {
-      width: 480px;
-      height: 480px;
-      top: -140px;
-      left: -80px;
-      background: radial-gradient(circle, rgba(255, 255, 255, 0.24) 0%, rgba(190, 200, 218, 0.07) 48%, transparent 72%);
+      width: 520px;
+      height: 520px;
+      top: -150px;
+      left: -90px;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.16) 0%, rgba(190, 200, 218, 0.06) 42%, transparent 70%);
       animation: driftA 20s ease-in-out infinite alternate;
     }
 
     .orb-2 {
-      width: 500px;
-      height: 500px;
-      bottom: -160px;
-      right: -100px;
-      background: radial-gradient(circle, rgba(225, 232, 245, 0.20) 0%, rgba(145, 158, 178, 0.06) 50%, transparent 72%);
+      width: 540px;
+      height: 540px;
+      bottom: -170px;
+      right: -110px;
+      background: radial-gradient(circle, rgba(225, 232, 245, 0.14) 0%, rgba(145, 158, 178, 0.05) 44%, transparent 70%);
       animation: driftB 24s ease-in-out infinite alternate;
     }
 
     .orb-3 {
-      width: 300px;
-      height: 300px;
+      width: 340px;
+      height: 340px;
       top: 48%;
       left: 52%;
-      background: radial-gradient(circle, rgba(255, 255, 255, 0.12) 0%, transparent 70%);
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.10) 0%, transparent 70%);
       animation: driftC 16s ease-in-out infinite alternate;
     }
 
@@ -164,16 +163,16 @@ export function renderPanelHtml({ botName, commandCount }) {
       padding: 28px 24px 24px;
       border-radius: 30px;
       background: linear-gradient(158deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.07) 100%);
-      backdrop-filter: blur(28px) saturate(155%);
-      -webkit-backdrop-filter: blur(28px) saturate(155%);
+      backdrop-filter: blur(14px) saturate(135%);
+      -webkit-backdrop-filter: blur(14px) saturate(135%);
       border: 1px solid var(--glass-border);
       box-shadow:
         inset 0 1.5px 0 rgba(255, 255, 255, 0.48),
         inset 0 -1px 0 rgba(255, 255, 255, 0.14),
         inset 1px 0 0 rgba(255, 255, 255, 0.20),
         inset -1px 0 0 rgba(255, 255, 255, 0.10);
-      animation: panelEnter 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
-      will-change: transform, opacity;
+      animation: panelEnter 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+      contain: layout style;
     }
 
     .top {
@@ -297,13 +296,11 @@ export function renderPanelHtml({ botName, commandCount }) {
       height: calc(100% - 8px);
       border-radius: 999px;
       background: linear-gradient(160deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.10) 55%, rgba(255, 255, 255, 0.16) 100%);
-      backdrop-filter: blur(18px) saturate(160%);
-      -webkit-backdrop-filter: blur(18px) saturate(160%);
       border: 1px solid rgba(255, 255, 255, 0.42);
       box-shadow:
         inset 0 1.5px 0 rgba(255, 255, 255, 0.65),
         inset 0 -1px 0 rgba(255, 255, 255, 0.16);
-      transition: transform 0.48s cubic-bezier(0.32, 1.15, 0.36, 1), opacity 0.25s ease;
+      transition: transform 0.44s cubic-bezier(0.32, 1.15, 0.36, 1), opacity 0.25s ease;
       will-change: transform;
       pointer-events: none;
     }
@@ -327,8 +324,8 @@ export function renderPanelHtml({ botName, commandCount }) {
     .tab-stage {
       position: relative;
       overflow: hidden;
-      transition: height 0.44s cubic-bezier(0.22, 1, 0.36, 1);
-      will-change: height;
+      contain: layout style;
+      transition: height 0.36s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .section {
@@ -341,12 +338,11 @@ export function renderPanelHtml({ botName, commandCount }) {
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
-      transform: translate3d(0, 10px, 0) scale(0.985);
+      transform: translate3d(0, 8px, 0);
       transition:
-        opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-        transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
-        visibility 0s linear 0.24s;
-      will-change: opacity, transform;
+        opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+        visibility 0s linear 0.22s;
     }
 
     .section.active {
