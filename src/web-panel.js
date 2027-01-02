@@ -375,23 +375,24 @@ export function renderPanelHtml({ botName, commandCount }) {
       width: 100%;
       padding: 13.5px 20px;
       border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.92);
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(236, 240, 246, 0.92) 55%, rgba(224, 230, 238, 0.96) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.78);
+      background: linear-gradient(160deg, rgba(255, 255, 255, 0.86) 0%, rgba(226, 234, 245, 0.62) 48%, rgba(244, 248, 255, 0.76) 100%);
       color: #0b0e14;
       font-weight: 700;
       font-size: 13.5px;
       letter-spacing: 0.2px;
-      text-shadow: none;
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
       cursor: pointer;
       box-shadow:
-        inset 0 1.5px 0 rgba(255, 255, 255, 1),
-        inset 0 -2px 0 rgba(15, 23, 42, 0.14);
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+        inset 0 -1.5px 0 rgba(15, 23, 42, 0.16),
+        inset 1px 0 0 rgba(255, 255, 255, 0.65),
+        inset -1px 0 0 rgba(255, 255, 255, 0.45);
       transition:
-        transform 0.30s cubic-bezier(0.22, 1, 0.36, 1),
         background 0.28s ease,
         border-color 0.28s ease,
-        box-shadow 0.28s ease;
-      will-change: transform;
+        box-shadow 0.28s ease,
+        opacity 0.2s ease;
       -webkit-tap-highlight-color: transparent;
     }
 
@@ -400,36 +401,40 @@ export function renderPanelHtml({ botName, commandCount }) {
       position: absolute;
       inset: 0;
       border-radius: inherit;
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, transparent 50%);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.12) 42%, transparent 56%);
       pointer-events: none;
     }
 
     .btn::after {
       content: "";
       position: absolute;
-      top: 0;
-      left: 0;
-      width: 55%;
-      height: 100%;
-      background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.72) 50%, transparent 100%);
-      transform: translate3d(-170%, 0, 0) skewX(-20deg);
-      transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+      inset: 0;
+      border-radius: inherit;
+      background: radial-gradient(
+        130px circle at var(--mx, 50%) var(--my, 50%),
+        rgba(255, 255, 255, 0.92) 0%,
+        rgba(255, 255, 255, 0.35) 38%,
+        transparent 72%
+      );
+      opacity: 0;
+      transition: opacity 0.26s ease;
       pointer-events: none;
     }
 
     .btn:hover {
-      transform: translate3d(0, -1.5px, 0);
-      background: linear-gradient(180deg, #ffffff 0%, rgba(244, 247, 252, 0.96) 55%, rgba(232, 237, 245, 0.98) 100%);
-      border-color: #ffffff;
+      background: linear-gradient(160deg, rgba(255, 255, 255, 0.94) 0%, rgba(235, 241, 250, 0.74) 48%, rgba(250, 252, 255, 0.86) 100%);
+      border-color: rgba(255, 255, 255, 0.96);
       box-shadow:
         inset 0 1.5px 0 #ffffff,
-        inset 0 -2px 0 rgba(15, 23, 42, 0.18);
+        inset 0 -1.5px 0 rgba(15, 23, 42, 0.18),
+        inset 1px 0 0 rgba(255, 255, 255, 0.80),
+        inset -1px 0 0 rgba(255, 255, 255, 0.62);
     }
 
-    .btn:hover::after { transform: translate3d(290%, 0, 0) skewX(-20deg); }
+    .btn:hover::after { opacity: 1; }
     .btn:active {
-      transform: translate3d(0, 0.5px, 0) scale(0.972);
-      background: linear-gradient(180deg, rgba(232, 236, 244, 0.96) 0%, rgba(218, 224, 234, 0.94) 100%);
+      background: linear-gradient(160deg, rgba(226, 232, 242, 0.80) 0%, rgba(208, 216, 228, 0.64) 100%);
+      border-color: rgba(255, 255, 255, 0.72);
     }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
@@ -629,6 +634,14 @@ export function renderPanelHtml({ botName, commandCount }) {
     }
     window.addEventListener('resize', () => syncStageHeight(true));
     syncStageHeight(true);
+
+    document.querySelectorAll('.btn').forEach(btn => {
+      btn.addEventListener('pointermove', e => {
+        const r = btn.getBoundingClientRect();
+        btn.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+        btn.style.setProperty('--my', (e.clientY - r.top) + 'px');
+      });
+    });
 
     async function copyPairCode(text, el) {
       const hint = document.getElementById('copy-hint');
