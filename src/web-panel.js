@@ -105,7 +105,6 @@ export function renderPanelHtml({ botName, commandCount }) {
     .orb {
       position: absolute;
       border-radius: 50%;
-      will-change: transform;
     }
 
     .orb-1 {
@@ -114,7 +113,6 @@ export function renderPanelHtml({ botName, commandCount }) {
       top: -150px;
       left: -90px;
       background: radial-gradient(circle, rgba(255, 255, 255, 0.16) 0%, rgba(190, 200, 218, 0.06) 42%, transparent 70%);
-      animation: driftA 20s ease-in-out infinite alternate;
     }
 
     .orb-2 {
@@ -123,7 +121,6 @@ export function renderPanelHtml({ botName, commandCount }) {
       bottom: -170px;
       right: -110px;
       background: radial-gradient(circle, rgba(225, 232, 245, 0.14) 0%, rgba(145, 158, 178, 0.05) 44%, transparent 70%);
-      animation: driftB 24s ease-in-out infinite alternate;
     }
 
     .orb-3 {
@@ -132,22 +129,6 @@ export function renderPanelHtml({ botName, commandCount }) {
       top: 48%;
       left: 52%;
       background: radial-gradient(circle, rgba(255, 255, 255, 0.10) 0%, transparent 70%);
-      animation: driftC 16s ease-in-out infinite alternate;
-    }
-
-    @keyframes driftA {
-      from { transform: translate3d(0, 0, 0) scale(1); }
-      to { transform: translate3d(70px, 48px, 0) scale(1.10); }
-    }
-
-    @keyframes driftB {
-      from { transform: translate3d(0, 0, 0) scale(1.04); }
-      to { transform: translate3d(-64px, -42px, 0) scale(0.96); }
-    }
-
-    @keyframes driftC {
-      from { transform: translate3d(-50%, -50%, 0) scale(0.92); opacity: 0.45; }
-      to { transform: translate3d(-46%, -54%, 0) scale(1.15); opacity: 0.85; }
     }
 
     @keyframes panelEnter {
@@ -163,8 +144,8 @@ export function renderPanelHtml({ botName, commandCount }) {
       padding: 28px 24px 24px;
       border-radius: 30px;
       background: linear-gradient(158deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.07) 100%);
-      backdrop-filter: blur(14px) saturate(135%);
-      -webkit-backdrop-filter: blur(14px) saturate(135%);
+      backdrop-filter: blur(12px) saturate(125%);
+      -webkit-backdrop-filter: blur(12px) saturate(125%);
       border: 1px solid var(--glass-border);
       box-shadow:
         inset 0 1.5px 0 rgba(255, 255, 255, 0.48),
@@ -325,7 +306,7 @@ export function renderPanelHtml({ botName, commandCount }) {
       position: relative;
       overflow: hidden;
       contain: layout style;
-      transition: height 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: height 0.38s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .section {
