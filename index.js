@@ -576,6 +576,14 @@ function reportError(error) {
   pushLog('Bot error: ' + (error?.message || 'Unknown error'))
 }
 
+process.on('unhandledRejection', (reason) => {
+  reportError(reason instanceof Error ? reason : new Error(String(reason)))
+})
+
+process.on('uncaughtException', (error) => {
+  reportError(error)
+})
+
 if (hasWebPanel && !sessionSaved) {
   pushLog('Web panel ready. Open your URL to link with Phone Code, QR Code, or deploy a Session ID.')
 } else {
