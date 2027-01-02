@@ -55,180 +55,462 @@ export function renderPanelHtml({ botName, commandCount }) {
   <title>${name} — Link & Deploy Panel</title>
   <style>
     :root {
-      --bg1: #070b14;
-      --bg2: #0f172a;
-      --card: rgba(15, 23, 42, 0.72);
-      --border: rgba(148, 163, 184, 0.16);
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #2dd4bf;
-      --accent-dark: #0f766e;
-      --danger: #f87171;
-      --ok: #4ade80;
+      --bg-a: #060709;
+      --bg-b: #101318;
+      --bg-c: #191d24;
+      --text: #f7f9fc;
+      --muted: rgba(232, 236, 244, 0.62);
+      --muted-strong: rgba(246, 248, 252, 0.90);
+      --glass-border: rgba(255, 255, 255, 0.20);
+      --glass-border-soft: rgba(255, 255, 255, 0.12);
+      --ok: #5ef29b;
+      --wait: #ffd36e;
+      --danger: #ff7b8a;
     }
+
     * { box-sizing: border-box; }
-    body, html {
+
+    /* Single seamless gradient layer on html only ? prevents any L-shaped seam */
+    html {
       margin: 0;
-      padding: 16px;
+      padding: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(circle at 20% 16%, rgba(255, 255, 255, 0.10), transparent 44%),
+        radial-gradient(circle at 82% 84%, rgba(210, 220, 235, 0.08), transparent 46%),
+        linear-gradient(155deg, var(--bg-a) 0%, var(--bg-b) 52%, var(--bg-c) 100%);
+      background-attachment: fixed;
+    }
+
+    body {
+      margin: 0;
+      padding: 24px 16px;
       min-height: 100vh;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: radial-gradient(circle at 15% 15%, rgba(45,212,191,0.14), transparent 40%),
-                  radial-gradient(circle at 85% 85%, rgba(56,189,248,0.12), transparent 40%),
-                  linear-gradient(145deg, var(--bg1), var(--bg2));
+      background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
       color: var(--text);
       display: grid;
       place-items: center;
+      overflow-x: hidden;
     }
+
+    .ambient {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 0;
+    }
+
+    .orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(95px);
+      will-change: transform;
+    }
+
+    .orb-1 {
+      width: 480px;
+      height: 480px;
+      top: -140px;
+      left: -80px;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.24) 0%, rgba(190, 200, 218, 0.07) 48%, transparent 72%);
+      animation: driftA 20s ease-in-out infinite alternate;
+    }
+
+    .orb-2 {
+      width: 500px;
+      height: 500px;
+      bottom: -160px;
+      right: -100px;
+      background: radial-gradient(circle, rgba(225, 232, 245, 0.20) 0%, rgba(145, 158, 178, 0.06) 50%, transparent 72%);
+      animation: driftB 24s ease-in-out infinite alternate;
+    }
+
+    .orb-3 {
+      width: 300px;
+      height: 300px;
+      top: 48%;
+      left: 52%;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.12) 0%, transparent 70%);
+      animation: driftC 16s ease-in-out infinite alternate;
+    }
+
+    @keyframes driftA {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to { transform: translate3d(70px, 48px, 0) scale(1.10); }
+    }
+
+    @keyframes driftB {
+      from { transform: translate3d(0, 0, 0) scale(1.04); }
+      to { transform: translate3d(-64px, -42px, 0) scale(0.96); }
+    }
+
+    @keyframes driftC {
+      from { transform: translate3d(-50%, -50%, 0) scale(0.92); opacity: 0.45; }
+      to { transform: translate3d(-46%, -54%, 0) scale(1.15); opacity: 0.85; }
+    }
+
+    @keyframes panelEnter {
+      from { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.985); }
+      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+
     .panel {
+      position: relative;
+      z-index: 1;
       width: 100%;
-      max-width: 430px;
+      max-width: 438px;
       padding: 28px 24px 24px;
-      background: var(--card);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+      border-radius: 30px;
+      background: linear-gradient(158deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.07) 100%);
+      backdrop-filter: blur(28px) saturate(155%);
+      -webkit-backdrop-filter: blur(28px) saturate(155%);
+      border: 1px solid var(--glass-border);
+      box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.48),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+        inset 1px 0 0 rgba(255, 255, 255, 0.20),
+        inset -1px 0 0 rgba(255, 255, 255, 0.10);
+      animation: panelEnter 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
+      will-change: transform, opacity;
     }
+
     .top {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 6px;
+      margin-bottom: 10px;
     }
+
     .brand {
-      font-size: 11px;
-      letter-spacing: 2px;
+      font-size: 10.5px;
+      letter-spacing: 2.2px;
       font-weight: 700;
-      color: var(--accent);
+      color: var(--muted-strong);
       text-transform: uppercase;
-    }
-    .badge {
-      font-size: 12px;
-      font-weight: 600;
-      padding: 4px 10px;
+      padding: 5px 12px;
       border-radius: 999px;
-      background: rgba(148,163,184,0.12);
-      color: var(--muted);
-      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30);
     }
-    .badge.ok { color: var(--ok); border-color: rgba(74,222,128,0.3); background: rgba(74,222,128,0.1); }
-    .badge.wait { color: #fbbf24; border-color: rgba(251,191,36,0.3); background: rgba(251,191,36,0.1); }
-    h1 { margin: 4px 0 6px; font-size: 26px; letter-spacing: 0.3px; }
-    .sub { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--muted-strong);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30);
+      transition: background 0.3s ease, border-color 0.3s ease, color 0.3s ease;
+    }
+
+    .badge::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--wait);
+      box-shadow: 0 0 8px var(--wait);
+      animation: dotPulse 1.8s ease-in-out infinite;
+    }
+
+    .badge.ok {
+      color: #e9fff2;
+      border-color: rgba(94, 242, 155, 0.34);
+      background: rgba(94, 242, 155, 0.09);
+    }
+    .badge.ok::before { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+
+    @keyframes dotPulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(0.76); opacity: 0.52; }
+    }
+
+    h1 {
+      margin: 6px 0 6px;
+      font-size: 30px;
+      font-weight: 700;
+      letter-spacing: -0.45px;
+      background: linear-gradient(180deg, #ffffff 0%, rgba(220, 226, 236, 0.85) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .sub {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
     .stats {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
+      gap: 9px;
       margin-bottom: 20px;
     }
+
     .stat {
-      padding: 10px 8px;
-      border-radius: 14px;
-      background: rgba(2,6,23,0.45);
-      border: 1px solid var(--border);
+      padding: 12px 8px;
+      border-radius: 18px;
+      background: linear-gradient(160deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.025) 100%);
+      border: 1px solid var(--glass-border-soft);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
       text-align: center;
+      transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.26s ease, background 0.26s ease;
     }
-    .stat small { display: block; color: var(--muted); font-size: 11px; }
-    .stat strong { font-size: 14px; color: var(--text); }
+
+    .stat:hover {
+      transform: translate3d(0, -2px, 0);
+      border-color: rgba(255, 255, 255, 0.28);
+      background: linear-gradient(160deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.04) 100%);
+    }
+
+    .stat small { display: block; color: var(--muted); font-size: 10.5px; letter-spacing: 0.4px; margin-bottom: 3px; }
+    .stat strong { font-size: 14.5px; font-weight: 600; color: #fff; }
+
     .tabs {
       position: relative;
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      background: rgba(2,6,23,0.6);
-      border: 1px solid var(--border);
-      border-radius: 14px;
       padding: 4px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: inset 0 1px 5px rgba(0, 0, 0, 0.35);
       margin-bottom: 18px;
     }
+
     .tab-pill {
       position: absolute;
       top: 4px;
       left: 4px;
       width: calc(33.333% - 2.66px);
       height: calc(100% - 8px);
-      border-radius: 10px;
-      background: rgba(45,212,191,0.18);
-      border: 1px solid rgba(45,212,191,0.35);
-      transition: transform 0.28s cubic-bezier(0.25, 0.8, 0.25, 1);
+      border-radius: 999px;
+      background: linear-gradient(160deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.10) 55%, rgba(255, 255, 255, 0.16) 100%);
+      backdrop-filter: blur(18px) saturate(160%);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.42);
+      box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.65),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.16);
+      transition: transform 0.48s cubic-bezier(0.32, 1.15, 0.36, 1), opacity 0.25s ease;
+      will-change: transform;
       pointer-events: none;
     }
+
     .tab-btn {
       position: relative;
       z-index: 1;
       border: 0;
       background: transparent;
       color: var(--muted);
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       padding: 10px 6px;
+      border-radius: 999px;
       cursor: pointer;
-      transition: color 0.2s ease;
+      transition: color 0.25s ease;
     }
-    .tab-btn.active { color: var(--text); }
-    .section { display: none; }
-    .section.active { display: block; animation: fadeUp 0.22s ease; }
-    @keyframes fadeUp {
-      from { opacity: 0; transform: translateY(6px); }
-      to { opacity: 1; transform: translateY(0); }
+    .tab-btn:hover { color: rgba(255, 255, 255, 0.90); }
+    .tab-btn.active { color: #fff; }
+
+    .tab-stage {
+      position: relative;
+      overflow: hidden;
+      transition: height 0.44s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: height;
     }
+
+    .section {
+      display: flow-root;
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      padding: 2px 0;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translate3d(0, 10px, 0) scale(0.985);
+      transition:
+        opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+        visibility 0s linear 0.24s;
+      will-change: opacity, transform;
+    }
+
+    .section.active {
+      position: relative;
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translate3d(0, 0, 0) scale(1);
+      transition:
+        opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.04s,
+        transform 0.42s cubic-bezier(0.22, 1, 0.36, 1) 0.04s,
+        visibility 0s linear 0s;
+    }
+
     input, textarea {
       width: 100%;
-      padding: 13px 14px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: rgba(2,6,23,0.55);
-      color: var(--text);
-      font-size: 14px;
+      padding: 13px 16px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.05);
+      color: #fff;
+      font-size: 13.5px;
       outline: none;
       margin-bottom: 12px;
       text-align: center;
+      box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.26);
+      transition: border-color 0.24s ease, background 0.24s ease, box-shadow 0.24s ease;
     }
-    textarea { resize: vertical; min-height: 76px; font-family: monospace; font-size: 12px; text-align: left; }
-    input:focus, textarea:focus { border-color: rgba(45,212,191,0.55); }
+
+    textarea {
+      border-radius: 20px;
+      resize: vertical;
+      min-height: 82px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      text-align: left;
+    }
+
+    input::placeholder, textarea::placeholder { color: rgba(235, 240, 248, 0.42); }
+    input:focus, textarea:focus {
+      border-color: rgba(255, 255, 255, 0.48);
+      background: rgba(255, 255, 255, 0.085);
+      box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.18), 0 0 0 3px rgba(255, 255, 255, 0.09);
+    }
+
     .btn {
+      position: relative;
+      overflow: hidden;
       width: 100%;
-      padding: 13px;
-      border: 0;
-      border-radius: 12px;
-      background: linear-gradient(135deg, var(--accent), #38bdf8);
-      color: #04111a;
+      padding: 13.5px 20px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(236, 240, 246, 0.92) 55%, rgba(224, 230, 238, 0.96) 100%);
+      color: #0b0e14;
       font-weight: 700;
-      font-size: 14px;
+      font-size: 13.5px;
+      letter-spacing: 0.2px;
+      text-shadow: none;
       cursor: pointer;
-      transition: transform 0.15s ease, opacity 0.15s ease;
+      box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 1),
+        inset 0 -2px 0 rgba(15, 23, 42, 0.14);
+      transition:
+        transform 0.30s cubic-bezier(0.22, 1, 0.36, 1),
+        background 0.28s ease,
+        border-color 0.28s ease,
+        box-shadow 0.28s ease;
+      will-change: transform;
+      -webkit-tap-highlight-color: transparent;
     }
-    .btn:hover { opacity: 0.94; }
-    .btn:active { transform: scale(0.99); }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, transparent 50%);
+      pointer-events: none;
+    }
+
+    .btn::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 55%;
+      height: 100%;
+      background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.72) 50%, transparent 100%);
+      transform: translate3d(-170%, 0, 0) skewX(-20deg);
+      transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+
+    .btn:hover {
+      transform: translate3d(0, -1.5px, 0);
+      background: linear-gradient(180deg, #ffffff 0%, rgba(244, 247, 252, 0.96) 55%, rgba(232, 237, 245, 0.98) 100%);
+      border-color: #ffffff;
+      box-shadow:
+        inset 0 1.5px 0 #ffffff,
+        inset 0 -2px 0 rgba(15, 23, 42, 0.18);
+    }
+
+    .btn:hover::after { transform: translate3d(290%, 0, 0) skewX(-20deg); }
+    .btn:active {
+      transform: translate3d(0, 0.5px, 0) scale(0.972);
+      background: linear-gradient(180deg, rgba(232, 236, 244, 0.96) 0%, rgba(218, 224, 234, 0.94) 100%);
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
     .btn-ghost {
       margin-top: 10px;
-      padding: 9px 14px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: rgba(255,255,255,0.06);
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.20);
+      background: rgba(255, 255, 255, 0.06);
       color: var(--text);
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+      transition: background 0.22s ease, border-color 0.22s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
     }
-    .result { margin-top: 16px; text-align: center; font-size: 13px; line-height: 1.5; }
+    .btn-ghost:hover { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.38); transform: translate3d(0, -1px, 0); }
+
+    .result { margin-top: 14px; text-align: center; font-size: 13px; line-height: 1.5; }
     .code-box {
       display: inline-block;
-      padding: 14px 18px;
-      border-radius: 14px;
-      background: rgba(2,6,23,0.7);
-      border: 1px solid rgba(45,212,191,0.35);
-      font-size: 28px;
+      padding: 14px 24px;
+      border-radius: 20px;
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.34);
+      box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.52), inset 0 -1px 0 rgba(255, 255, 255, 0.14);
+      font-size: 26px;
       font-weight: 800;
       letter-spacing: 5px;
       color: #fff;
-      font-family: ui-monospace, monospace;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      cursor: pointer;
+      user-select: all;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, background 0.25s ease;
+    }
+    .code-box:hover {
+      transform: translate3d(0, -1px, 0);
+      border-color: rgba(255, 255, 255, 0.58);
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 100%);
+    }
+    .code-box:active { transform: scale(0.965); }
+    .code-box.copied {
+      border-color: rgba(94, 242, 155, 0.55);
+      background: rgba(94, 242, 155, 0.12);
+    }
+    .copy-hint {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 7px;
+      min-height: 16px;
+      transition: color 0.2s ease;
     }
     .qr-img {
-      width: 220px;
-      height: 220px;
-      border-radius: 16px;
+      width: 210px;
+      height: 210px;
+      border-radius: 20px;
       background: #fff;
       padding: 10px;
       margin: 0 auto 10px;
@@ -237,36 +519,56 @@ export function renderPanelHtml({ botName, commandCount }) {
     .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
     .err { color: var(--danger); font-weight: 600; }
     .ok { color: var(--ok); font-weight: 600; }
-    .logs-wrap { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 12px; }
+
+    .logs-wrap { margin-top: 20px; border-top: 1px solid rgba(255, 255, 255, 0.12); padding-top: 14px; }
     .logs-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-    .logs-head span { font-size: 11px; color: var(--muted); letter-spacing: 1.2px; text-transform: uppercase; font-weight: 700; }
+    .logs-head span { font-size: 10.5px; color: var(--muted); letter-spacing: 1.6px; text-transform: uppercase; font-weight: 700; }
     #logs {
-      height: 130px;
+      height: 126px;
       overflow-y: auto;
-      padding: 10px;
-      border-radius: 12px;
-      background: rgba(2,6,23,0.72);
-      border: 1px solid var(--border);
-      font-family: ui-monospace, monospace;
+      padding: 11px 13px;
+      border-radius: 18px;
+      background: rgba(0, 0, 0, 0.30);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: inset 0 1px 6px rgba(0, 0, 0, 0.32);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 11.5px;
-      color: #86efac;
+      color: rgba(235, 240, 248, 0.84);
       white-space: pre-wrap;
-      line-height: 1.45;
+      line-height: 1.5;
       text-align: left;
     }
+    #logs::-webkit-scrollbar { width: 5px; }
+    #logs::-webkit-scrollbar-track { background: transparent; }
+    #logs::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 999px; }
+
     .note {
-      margin-top: 10px;
-      padding: 9px 11px;
-      border-radius: 10px;
+      margin-top: 12px;
+      padding: 10px 14px;
+      border-radius: 16px;
       font-size: 11.5px;
-      color: #cbd5e1;
-      background: rgba(255,255,255,0.04);
-      border: 1px solid var(--border);
+      color: rgba(240, 244, 250, 0.78);
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.12);
       text-align: left;
+      line-height: 1.45;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
 <body>
+  <div class="ambient" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
   <main class="panel">
     <div class="top">
       <div class="brand">WhatsApp Panel</div>
@@ -276,7 +578,7 @@ export function renderPanelHtml({ botName, commandCount }) {
     <p class="sub">Link with Phone Code or QR Code to get your Session ID, then paste it in Deploy to activate the bot.</p>
 
     <div class="stats">
-      <div class="stat"><small>Activation</small><strong id="stat-active">—</strong></div>
+      <div class="stat"><small>Activation</small><strong id="stat-active">?</strong></div>
       <div class="stat"><small>Uptime</small><strong id="stat-uptime">0 min</strong></div>
       <div class="stat"><small>Commands</small><strong id="stat-cmds">${count}</strong></div>
     </div>
@@ -288,28 +590,30 @@ export function renderPanelHtml({ botName, commandCount }) {
       <button class="tab-btn" onclick="switchTab('deploy', 2)">Deploy</button>
     </div>
 
-    <section id="sec-phone" class="section active">
-      <input id="phone-input" type="tel" placeholder="e.g. 923001234567 (with country code)">
-      <button id="btn-pair" class="btn" onclick="requestPair()">Generate Pairing Code</button>
-      <div id="pair-result" class="result"></div>
-      <div class="note">Tip: For <b>.viewonce</b> media support, use the <b>QR Code</b> tab (Android link mode).</div>
-    </section>
+    <div id="tab-stage" class="tab-stage">
+      <section id="sec-phone" class="section active">
+        <input id="phone-input" type="tel" placeholder="e.g. 923001234567 (with country code)">
+        <button id="btn-pair" class="btn" onclick="requestPair()">Generate Pairing Code</button>
+        <div id="pair-result" class="result"></div>
+        <div class="note">Tip: For <b>.viewonce</b> media support, use the <b>QR Code</b> tab (Android link mode).</div>
+      </section>
 
-    <section id="sec-qr" class="section">
-      <button id="btn-qr" class="btn" onclick="requestQr()">Generate QR Code</button>
-      <div id="qr-result" class="result"></div>
-    </section>
+      <section id="sec-qr" class="section">
+        <button id="btn-qr" class="btn" onclick="requestQr()">Generate QR Code</button>
+        <div id="qr-result" class="result"></div>
+      </section>
 
-    <section id="sec-deploy" class="section">
-      <textarea id="session-input" placeholder="Paste your Session ID (Lijaz!...)"></textarea>
-      <button id="btn-deploy" class="btn" onclick="deploySession()">Activate & Start Bot</button>
-      <div id="deploy-result" class="result"></div>
-    </section>
+      <section id="sec-deploy" class="section">
+        <textarea id="session-input" placeholder="Paste your Session ID (Lijaz!...)"></textarea>
+        <button id="btn-deploy" class="btn" onclick="deploySession()">Activate & Start Bot</button>
+        <div id="deploy-result" class="result"></div>
+      </section>
+    </div>
 
     <div class="logs-wrap">
       <div class="logs-head">
         <span>Live Logs</span>
-        <button class="btn-ghost" style="margin:0;padding:4px 9px" onclick="document.getElementById('logs').textContent=''">Clear</button>
+        <button class="btn-ghost" style="margin:0;padding:4px 11px" onclick="document.getElementById('logs').textContent=''">Clear</button>
       </div>
       <div id="logs">Waiting for events...</div>
     </div>
@@ -317,10 +621,55 @@ export function renderPanelHtml({ botName, commandCount }) {
 
   <script>
     const tabs = ['phone', 'qr', 'deploy'];
+    const stage = document.getElementById('tab-stage');
+    function syncStageHeight(instant) {
+      if (!stage) return;
+      const active = document.querySelector('.section.active');
+      if (!active) return;
+      const h = Math.ceil(active.getBoundingClientRect().height);
+      if (instant) {
+        const prev = stage.style.transition;
+        stage.style.transition = 'none';
+        stage.style.height = h + 'px';
+        void stage.offsetHeight;
+        stage.style.transition = prev;
+      } else {
+        stage.style.height = h + 'px';
+      }
+    }
     function switchTab(name, idx) {
-      document.getElementById('tab-pill').style.transform = 'translateX(' + (idx * 100) + '%)';
+      document.getElementById('tab-pill').style.transform = 'translate3d(' + (idx * 100) + '%, 0, 0)';
       document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
       tabs.forEach(t => document.getElementById('sec-' + t).classList.toggle('active', t === name));
+      syncStageHeight(false);
+    }
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(() => syncStageHeight(false));
+      tabs.forEach(t => {
+        const el = document.getElementById('sec-' + t);
+        if (el) ro.observe(el);
+      });
+    }
+    window.addEventListener('resize', () => syncStageHeight(true));
+    syncStageHeight(true);
+
+    async function copyPairCode(text, el) {
+      const hint = document.getElementById('copy-hint');
+      try {
+        await navigator.clipboard.writeText(text);
+        el.classList.add('copied');
+        if (hint) { hint.textContent = 'Copied to clipboard!'; hint.style.color = '#e9fff2'; }
+        setTimeout(() => {
+          el.classList.remove('copied');
+          if (hint) { hint.textContent = 'Click the code to copy'; hint.style.color = ''; }
+        }, 1600);
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
     }
 
     async function copyText(text, btn) {
