@@ -51,6 +51,7 @@ export function renderPanelHtml({ botName, commandCount }) {
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="theme-color" content="#060709">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
   <title>${name} — Link & Deploy Panel</title>
   <style>
@@ -68,25 +69,40 @@ export function renderPanelHtml({ botName, commandCount }) {
       --danger: #ff7b8a;
     }
 
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.20) transparent;
+    }
 
-    /* Single seamless gradient layer on html only ? prevents any L-shaped seam */
+    *::-webkit-scrollbar { width: 5px; height: 5px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.20);
+      border-radius: 999px;
+    }
+    *::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.34); }
+    *::-webkit-scrollbar-button,
+    *::-webkit-scrollbar-corner,
+    *::-webkit-resizer { display: none; background: transparent; }
+
+    /* Seamless fixed dark layer + dark color-scheme ? zero mobile overscroll white glitch */
     html {
       margin: 0;
       padding: 0;
       min-height: 100%;
-      background:
-        radial-gradient(circle at 20% 16%, rgba(255, 255, 255, 0.10), transparent 44%),
-        radial-gradient(circle at 82% 84%, rgba(210, 220, 235, 0.08), transparent 46%),
-        linear-gradient(155deg, var(--bg-a) 0%, var(--bg-b) 52%, var(--bg-c) 100%);
-      background-attachment: fixed;
+      color-scheme: dark;
+      background-color: #060709;
+      overscroll-behavior-y: none;
     }
 
     body {
       margin: 0;
       padding: 24px 16px;
-      min-height: 100vh;
+      min-height: 100dvh;
       background: transparent;
+      overscroll-behavior-y: none;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
       color: var(--text);
       display: grid;
@@ -100,6 +116,10 @@ export function renderPanelHtml({ botName, commandCount }) {
       pointer-events: none;
       overflow: hidden;
       z-index: 0;
+      background:
+        radial-gradient(circle at 20% 16%, rgba(255, 255, 255, 0.10), transparent 44%),
+        radial-gradient(circle at 82% 84%, rgba(210, 220, 235, 0.08), transparent 46%),
+        linear-gradient(155deg, var(--bg-a) 0%, var(--bg-b) 52%, var(--bg-c) 100%);
     }
 
     .orb {
@@ -355,11 +375,13 @@ export function renderPanelHtml({ botName, commandCount }) {
 
     textarea {
       border-radius: 20px;
-      resize: vertical;
+      resize: none;
       min-height: 82px;
+      max-height: 150px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
       text-align: left;
+      overscroll-behavior: contain;
     }
 
     input::placeholder, textarea::placeholder { color: rgba(235, 240, 248, 0.42); }
@@ -421,7 +443,20 @@ export function renderPanelHtml({ botName, commandCount }) {
       pointer-events: none;
     }
 
-    .btn:hover {
+    @media (hover: hover) and (pointer: fine) {
+      .btn:hover {
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.94) 0%, rgba(235, 241, 250, 0.74) 48%, rgba(250, 252, 255, 0.86) 100%);
+        border-color: rgba(255, 255, 255, 0.96);
+        box-shadow:
+          inset 0 1.5px 0 #ffffff,
+          inset 0 -1.5px 0 rgba(15, 23, 42, 0.18),
+          inset 1px 0 0 rgba(255, 255, 255, 0.80),
+          inset -1px 0 0 rgba(255, 255, 255, 0.62);
+      }
+      .btn:hover::after { opacity: 1; }
+    }
+
+    .btn.touch-shine {
       background: linear-gradient(160deg, rgba(255, 255, 255, 0.94) 0%, rgba(235, 241, 250, 0.74) 48%, rgba(250, 252, 255, 0.86) 100%);
       border-color: rgba(255, 255, 255, 0.96);
       box-shadow:
@@ -430,8 +465,7 @@ export function renderPanelHtml({ botName, commandCount }) {
         inset 1px 0 0 rgba(255, 255, 255, 0.80),
         inset -1px 0 0 rgba(255, 255, 255, 0.62);
     }
-
-    .btn:hover::after { opacity: 1; }
+    .btn.touch-shine::after { opacity: 1; }
     .btn:active {
       background: linear-gradient(160deg, rgba(226, 232, 242, 0.80) 0%, rgba(208, 216, 228, 0.64) 100%);
       border-color: rgba(255, 255, 255, 0.72);
@@ -636,11 +670,22 @@ export function renderPanelHtml({ botName, commandCount }) {
     syncStageHeight(true);
 
     document.querySelectorAll('.btn').forEach(btn => {
-      btn.addEventListener('pointermove', e => {
+      const setSpot = e => {
         const r = btn.getBoundingClientRect();
         btn.style.setProperty('--mx', (e.clientX - r.left) + 'px');
         btn.style.setProperty('--my', (e.clientY - r.top) + 'px');
+      };
+      btn.addEventListener('pointerdown', e => {
+        setSpot(e);
+        if (e.pointerType !== 'mouse') btn.classList.add('touch-shine');
       });
+      btn.addEventListener('pointermove', e => {
+        if (e.pointerType === 'mouse' || btn.classList.contains('touch-shine')) setSpot(e);
+      });
+      const clearShine = () => btn.classList.remove('touch-shine');
+      btn.addEventListener('pointerup', clearShine);
+      btn.addEventListener('pointercancel', clearShine);
+      btn.addEventListener('pointerleave', clearShine);
     });
 
     async function copyPairCode(text, el) {
@@ -759,7 +804,7 @@ export function renderPanelHtml({ botName, commandCount }) {
         const badge = document.getElementById('status-badge');
         badge.textContent = s.connected ? 'Connected' : 'Waiting';
         badge.className = 'badge ' + (s.connected ? 'ok' : 'wait');
-        document.getElementById('stat-active').textContent = s.activated ? 'Active' : 'Locked';
+        document.getElementById('stat-active').textContent = s.activated ? 'Online' : 'Offline';
         document.getElementById('stat-uptime').textContent = s.uptimeMin + ' min';
         document.getElementById('stat-cmds').textContent = s.commands;
       } catch {}
